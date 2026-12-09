@@ -115,7 +115,7 @@ public void OnPluginStart() {
     g_cvTieBreakAnnounce = CreateConVar("umi_tiebreak_announce", "1", "Announce tie-break and random tie fallback in chat. 0 = no, 1 = yes.", _, true, 0.0, true, 1.0);
     g_cvTieBreakSound = CreateConVar("umi_tiebreak_sound", "", "Tie-break start sound path. Leave empty to reuse umi_sound_start.");
     g_cvDebug = CreateConVar("umi_debug", "0", "Verbose debug logs in server console/logs. 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
-    g_cvStrictMapValidation = CreateConVar("umi_strict_map_validation", "0", "Strict map validation for mapcycle and nominations. 0 = soft (allow even if IsMapValid fails), 1 = strict.", _, true, 0.0, true, 1.0);
+    g_cvStrictMapValidation = CreateConVar("umi_strict_map_validation", "1", "Strict map validation for mapcycle and nominations. 1 = strict (ignore maps that fail IsMapValid), 0 = soft (allow them).", _, true, 0.0, true, 1.0);
     g_cvSoundStart = CreateConVar("umi_sound_start", SOUND_START_DEFAULT, "Sound path played when votes start (phase 1, phase 2, or fallback tie-break).");
     g_cvSoundWin = CreateConVar("umi_sound_win", SOUND_WIN_DEFAULT, "Sound path played when a map winner is decided.");
 

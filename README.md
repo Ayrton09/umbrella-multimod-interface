@@ -105,7 +105,7 @@ UMI adds a category to the SourceMod admin menu (`!admin`):
 | `umi_history_size` | `10` | 0-100 | Recent maps excluded from nominations and phase 2. `0` disables |
 | `umi_action_auto` | `1` | 0-1 | After an auto vote: `0` change now, `1` change at round end |
 | `umi_action_rtv` | `1` | 0-1 | After an RTV vote: `0` change now, `1` change at round end |
-| `umi_strict_map_validation` | `0` | 0-1 | `1` rejects maps that fail `IsMapValid`; `0` allows them |
+| `umi_strict_map_validation` | `1` | 0-1 | `1` ignores maps that fail `IsMapValid` (missing on the server); `0` allows them. Workshop ID entries are never validated |
 
 ### RTV
 
