@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.1.2"
+#define PLUGIN_VERSION "1.1.3"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -69,7 +69,7 @@ TopMenu g_hTopMenu;
 
 // --- ConVars ---
 ConVar g_cvRTVRatio, g_cvVoteTime, g_cvActionRTV, g_cvActionAuto, g_cvHistory, g_cvExtTime, g_cvMaxExt, g_cvMaxMaps, g_cvRTVDelay, g_cvTieBreakEnable, g_cvSoundStart, g_cvSoundWin;
-ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation;
+ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote;
 
 public void OnPluginStart() {
     LoadTranslations("umi_multimod.phrases");
@@ -116,6 +116,7 @@ public void OnPluginStart() {
     g_cvTieBreakSound = CreateConVar("umi_tiebreak_sound", "", "Tie-break start sound path. Leave empty to reuse umi_sound_start.");
     g_cvDebug = CreateConVar("umi_debug", "0", "Verbose debug logs in server console/logs. 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvStrictMapValidation = CreateConVar("umi_strict_map_validation", "1", "Strict map validation for mapcycle and nominations. 1 = strict (ignore maps that fail IsMapValid), 0 = soft (allow them).", _, true, 0.0, true, 1.0);
+    g_cvEmptySkipVote = CreateConVar("umi_empty_skip_vote", "1", "Skip the time-based vote while no human players are in game. 1 = skip (the game resets the map clock when players join), 0 = vote anyway and change to a random map.", _, true, 0.0, true, 1.0);
     g_cvSoundStart = CreateConVar("umi_sound_start", SOUND_START_DEFAULT, "Sound path played when votes start (phase 1, phase 2, or fallback tie-break).");
     g_cvSoundWin = CreateConVar("umi_sound_win", SOUND_WIN_DEFAULT, "Sound path played when a map winner is decided.");
 
@@ -705,6 +706,15 @@ void ParseCycle() {
 
     DebugLog("ParseCycle complete: %d groups, %d maps.", loadedGroups, loadedMaps);
     delete kv;
+}
+
+bool HasHumanPlayers() {
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsValidHumanClient(i)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool IsValidHumanClient(int client) {
@@ -1629,6 +1639,12 @@ public Action Timer_CheckTime(Handle t) {
 
     float voteWindow = g_cvVoteTime.FloatValue * 60.0;
     if (tl > 0 && float(tl) <= voteWindow && !g_bVoteActive && !g_bAutoVoteFired) {
+        // SourceMod timers keep running while the server hibernates, so an
+        // empty server would otherwise vote with no voters and jump to a
+        // random map every time the limit runs out.
+        if (g_cvEmptySkipVote.BoolValue && !HasHumanPlayers()) {
+            return Plugin_Continue;
+        }
         if (StrEqual(g_sNextMap, "")) {
             if (StartPhase1(2)) {
                 g_bAutoVoteFired = true;

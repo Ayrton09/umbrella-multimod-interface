@@ -1,7 +1,7 @@
 # Umbrella Multimod Interface (UMI)
 
 ![SourceMod](https://img.shields.io/badge/SourceMod-1.12%2B-orange)
-![Version](https://img.shields.io/badge/version-1.1.2-blue)
+![Version](https://img.shields.io/badge/version-1.1.3-blue)
 ![License](https://img.shields.io/badge/license-GPLv3-green)
 
 A two-phase map voting system for SourceMod servers that run several mods or map
@@ -106,6 +106,7 @@ UMI adds a category to the SourceMod admin menu (`!admin`):
 | `umi_action_auto` | `1` | 0-1 | After an auto vote: `0` change now, `1` change at round end |
 | `umi_action_rtv` | `1` | 0-1 | After an RTV vote: `0` change now, `1` change at round end |
 | `umi_strict_map_validation` | `1` | 0-1 | `1` ignores maps that fail `IsMapValid` (missing on the server); `0` allows them. Workshop ID entries are never validated |
+| `umi_empty_skip_vote` | `1` | 0-1 | `1` skips the time-based vote while no human players are in game, so an empty server does not rotate to random maps; `0` votes anyway |
 
 ### RTV
 
