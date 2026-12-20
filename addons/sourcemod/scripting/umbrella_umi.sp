@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.1.3"
+#define PLUGIN_VERSION "1.2.0"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -34,6 +34,8 @@ StringMap g_smMapToGroup;
 StringMap g_smMapDisplay;
 StringMap g_smMapWorkshopId;
 StringMap g_smMapWorkshopMap;
+StringMap g_smGroupMinPlayers;
+StringMap g_smGroupMaxPlayers;
 StringMap g_smPlayerNoms;
 ArrayList g_alMapHistory;
 ArrayList g_alCurrentVoteOptions;
@@ -69,7 +71,7 @@ TopMenu g_hTopMenu;
 
 // --- ConVars ---
 ConVar g_cvRTVRatio, g_cvVoteTime, g_cvActionRTV, g_cvActionAuto, g_cvHistory, g_cvExtTime, g_cvMaxExt, g_cvMaxMaps, g_cvRTVDelay, g_cvTieBreakEnable, g_cvSoundStart, g_cvSoundWin;
-ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote;
+ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers;
 
 public void OnPluginStart() {
     LoadTranslations("umi_multimod.phrases");
@@ -81,12 +83,16 @@ public void OnPluginStart() {
     g_smMapDisplay = new StringMap();
     g_smMapWorkshopId = new StringMap();
     g_smMapWorkshopMap = new StringMap();
+    g_smGroupMinPlayers = new StringMap();
+    g_smGroupMaxPlayers = new StringMap();
     g_smPlayerNoms = new StringMap();
     g_alMapHistory = new ArrayList(ByteCountToCells(64));
     g_alCurrentVoteOptions = new ArrayList(ByteCountToCells(64));
 
     RegConsoleCmd("sm_nominate", Cmd_Nominate);
     RegConsoleCmd("sm_rtv", Cmd_RTV);
+    RegConsoleCmd("sm_unrtv", Cmd_UnRTV);
+    RegConsoleCmd("sm_nomlist", Cmd_NomList);
 
     AddCommandListener(Listener_Chat, "say");
     AddCommandListener(Listener_Chat, "say_team");
@@ -108,6 +114,7 @@ public void OnPluginStart() {
     g_cvExtTime = CreateConVar("umi_extend_time", "15", "Minutes added when Extend Map wins or admin forces an extension.", _, true, 1.0, true, 180.0);
     g_cvMaxExt = CreateConVar("umi_extend_limit", "2", "Max number of extensions allowed per map. 0 disables Extend Map option.", _, true, 0.0, true, 20.0);
     g_cvMaxMaps = CreateConVar("umi_max_options", "6", "Max map options shown in phase 2 vote (filled with nominations first, then random maps).", _, true, 2.0, true, 10.0);
+    g_cvRTVMinPlayers = CreateConVar("umi_rtv_min_players", "0", "Minimum human players in game for !rtv to be allowed. 0 = no minimum.", _, true, 0.0, true, 64.0);
     g_cvRTVDelay = CreateConVar("umi_rtv_delay", "2.0", "Minutes after map start before players can use !rtv.", _, true, 0.0, true, 60.0);
     g_cvTieBreakEnable = CreateConVar("umi_tiebreak_enable", "1", "Tie-break support for first-place ties. 0 = disabled (random fallback), 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvTieBreakTime = CreateConVar("umi_tiebreak_time", "15", "Tie-break vote duration in seconds.", _, true, 5.0, true, 60.0);
@@ -492,6 +499,8 @@ void ClearCache() {
     g_smMapDisplay.Clear();
     g_smMapWorkshopId.Clear();
     g_smMapWorkshopMap.Clear();
+    g_smGroupMinPlayers.Clear();
+    g_smGroupMaxPlayers.Clear();
     g_smPlayerNoms.Clear();
 }
 
@@ -622,6 +631,11 @@ void ParseCycle() {
             char g[64];
             kv.GetSectionName(g, sizeof(g));
 
+            // Optional player range for the whole group. Map entries are
+            // sections, so these plain keys never collide with them.
+            int minPlayers = kv.GetNum("min_players", 0);
+            int maxPlayers = kv.GetNum("max_players", 0);
+
             ArrayList al = new ArrayList(ByteCountToCells(64));
             int invalidCount = 0;
             if (kv.GotoFirstSubKey()) {
@@ -694,6 +708,12 @@ void ParseCycle() {
                 } else {
                     g_alGroupNames.PushString(g);
                     g_smGroupMaps.SetValue(g, al);
+                    if (minPlayers > 0) {
+                        g_smGroupMinPlayers.SetValue(g, minPlayers);
+                    }
+                    if (maxPlayers > 0) {
+                        g_smGroupMaxPlayers.SetValue(g, maxPlayers);
+                    }
                     loadedGroups++;
                     DebugLog("Loaded group '%s' with %d maps.", g, al.Length);
                 }
@@ -706,6 +726,40 @@ void ParseCycle() {
 
     DebugLog("ParseCycle complete: %d groups, %d maps.", loadedGroups, loadedMaps);
     delete kv;
+}
+
+// Returns 0 when the group fits the current player count, otherwise the
+// limit it breaks: a positive minimum or a negative maximum.
+int GetGroupPlayerLimitBroken(const char[] group) {
+    int players = GetRealCount();
+    int limit;
+    if (g_smGroupMinPlayers.GetValue(group, limit) && players < limit) {
+        return limit;
+    }
+    if (g_smGroupMaxPlayers.GetValue(group, limit) && players > limit) {
+        return -limit;
+    }
+    return 0;
+}
+
+// Groups allowed for the current player count. When none fits, every group
+// is returned so a vote can still happen.
+ArrayList GetAvailableGroups() {
+    ArrayList groups = new ArrayList(ByteCountToCells(64));
+    for (int i = 0; i < g_alGroupNames.Length; i++) {
+        char g[64];
+        g_alGroupNames.GetString(i, g, sizeof(g));
+        if (GetGroupPlayerLimitBroken(g) == 0) {
+            groups.PushString(g);
+        }
+    }
+
+    if (groups.Length == 0) {
+        DebugLog("No group fits %d players; offering every group.", GetRealCount());
+        delete groups;
+        groups = g_alGroupNames.Clone();
+    }
+    return groups;
 }
 
 bool HasHumanPlayers() {
@@ -1048,11 +1102,13 @@ bool StartPhase1(int trigger) {
         menu.AddItem("@ext", extText);
     }
 
-    for (int i = 0; i < g_alGroupNames.Length; i++) {
+    ArrayList groups = GetAvailableGroups();
+    for (int i = 0; i < groups.Length; i++) {
         char n[64];
-        g_alGroupNames.GetString(i, n, sizeof(n));
+        groups.GetString(i, n, sizeof(n));
         menu.AddItem(n, n);
     }
+    delete groups;
 
     menu.ExitButton = false;
     if (!menu.DisplayVoteToAll(20)) {
@@ -1094,7 +1150,9 @@ public int H_Phase1(Menu menu, MenuAction action, int p1, int p2) {
             menu.GetItem(randomItem, win, sizeof(win));
             ResolvePhase1Winner(win);
         } else if (g_alGroupNames.Length > 0) {
-            g_alGroupNames.GetString(GetRandomInt(0, g_alGroupNames.Length - 1), win, sizeof(win));
+            ArrayList groups = GetAvailableGroups();
+            groups.GetString(GetRandomInt(0, groups.Length - 1), win, sizeof(win));
+            delete groups;
             strcopy(g_sWinningGroup, sizeof(g_sWinningGroup), win);
             for (int i = 1; i <= MaxClients; i++) {
                 if (IsClientInGame(i) && !IsFakeClient(i)) {
@@ -1421,8 +1479,13 @@ int GetRTVRequired() {
     return RoundToCeil(GetRealCount() * g_cvRTVRatio.FloatValue);
 }
 
+bool HasRTVMinPlayers() {
+    return GetRealCount() >= g_cvRTVMinPlayers.IntValue;
+}
+
 void CheckRTVThreshold() {
-    if (g_iVotesRTV < GetRTVRequired()) {
+    // Players leaving can lower the required count, but not below the minimum.
+    if (g_iVotesRTV < GetRTVRequired() || !HasRTVMinPlayers()) {
         return;
     }
 
@@ -1458,6 +1521,11 @@ public Action Cmd_RTV(int client, int args) {
         return Plugin_Handled;
     }
 
+    if (!HasRTVMinPlayers()) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Min_Players", client, g_cvRTVMinPlayers.IntValue, GetRealCount());
+        return Plugin_Handled;
+    }
+
     float elapsed = GetGameTime() - g_fMapStartTime;
     if (elapsed < g_cvRTVDelay.FloatValue * 60.0) {
         int diff = RoundToNearest((g_cvRTVDelay.FloatValue * 60.0) - elapsed);
@@ -1480,6 +1548,72 @@ public Action Cmd_RTV(int client, int args) {
     return Plugin_Handled;
 }
 
+public Action Cmd_UnRTV(int client, int args) {
+    if (!IsValidHumanClient(client)) {
+        return Plugin_Handled;
+    }
+
+    if (g_bVoteActive) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Denied_VoteActive", client);
+        return Plugin_Handled;
+    }
+
+    if (!g_bPlayerRTVd[client]) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "UnRTV_Not_Voted", client);
+        return Plugin_Handled;
+    }
+
+    g_bPlayerRTVd[client] = false;
+    if (g_iVotesRTV > 0) {
+        g_iVotesRTV--;
+    }
+
+    int req = GetRTVRequired();
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsClientInGame(i) && !IsFakeClient(i)) {
+            CPrintToChat(i, "%s%T", CHAT_PREFIX, "UnRTV_Done", i, client, g_iVotesRTV, req);
+        }
+    }
+    return Plugin_Handled;
+}
+
+public Action Cmd_NomList(int client, int args) {
+    if (!IsValidHumanClient(client)) {
+        return Plugin_Handled;
+    }
+
+    StringMapSnapshot snap = g_smPlayerNoms.Snapshot();
+    if (snap.Length == 0) {
+        delete snap;
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nomlist_Empty", client);
+        return Plugin_Handled;
+    }
+
+    CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nomlist_Header", client, snap.Length);
+    for (int i = 0; i < snap.Length; i++) {
+        char steam[32], map[64], mapDisplay[64], grp[64], name[MAX_NAME_LENGTH];
+        snap.GetKey(i, steam, sizeof(steam));
+        g_smPlayerNoms.GetString(steam, map, sizeof(map));
+        GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
+        g_smMapToGroup.GetString(map, grp, sizeof(grp));
+        GetNominatorName(steam, name, sizeof(name));
+        CPrintToChat(client, "%T", "Nomlist_Entry", client, mapDisplay, grp, name);
+    }
+    delete snap;
+    return Plugin_Handled;
+}
+
+void GetNominatorName(const char[] steam, char[] name, int maxlen) {
+    char auth[32];
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsValidHumanClient(i) && GetClientAuthId(i, AuthId_Steam2, auth, sizeof(auth), true) && StrEqual(auth, steam)) {
+            GetClientName(i, name, maxlen);
+            return;
+        }
+    }
+    strcopy(name, maxlen, "?");
+}
+
 public Action Cmd_Nominate(int client, int args) {
     if (!IsValidHumanClient(client)) {
         return Plugin_Handled;
@@ -1499,11 +1633,27 @@ public Action Cmd_Nominate(int client, int args) {
     char title[128];
     Format(title, sizeof(title), "%T", "Menu_Title_Nominate_Mod", client);
     m.SetTitle(title);
+    ArrayList available = GetAvailableGroups();
     for (int i = 0; i < g_alGroupNames.Length; i++) {
         char n[64];
         g_alGroupNames.GetString(i, n, sizeof(n));
-        m.AddItem(n, n);
+        if (available.FindString(n) != -1) {
+            m.AddItem(n, n);
+            continue;
+        }
+
+        // Shown greyed out with its limit, so players know why it is missing
+        // from the vote.
+        int limit = GetGroupPlayerLimitBroken(n);
+        char d[128];
+        if (limit > 0) {
+            Format(d, sizeof(d), "%s (%T)", n, "Group_Min_Players", client, limit);
+        } else {
+            Format(d, sizeof(d), "%s (%T)", n, "Group_Max_Players", client, -limit);
+        }
+        m.AddItem(n, d, ITEMDRAW_DISABLED);
     }
+    delete available;
     m.Display(client, 20);
     return Plugin_Handled;
 }
@@ -1618,8 +1768,12 @@ public Action Listener_Chat(int client, const char[] cmd, int argc) {
 
     if (StrEqual(t, "rtv", false)) {
         Cmd_RTV(client, 0);
+    } else if (StrEqual(t, "unrtv", false)) {
+        Cmd_UnRTV(client, 0);
     } else if (StrEqual(t, "nominate", false)) {
         Cmd_Nominate(client, 0);
+    } else if (StrEqual(t, "nomlist", false)) {
+        Cmd_NomList(client, 0);
     }
     return Plugin_Continue;
 }

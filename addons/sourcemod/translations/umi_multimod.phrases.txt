@@ -108,6 +108,18 @@
         "pl"        "Odmowa dostępu. RTV za {lightgreen}%02d:%02d{default}."
         "tr"        "Erişim reddedildi. RTV {lightgreen}%02d:%02d{default}."
     }
+    "RTV_Min_Players"
+    {
+        "en"        "RTV needs at least {lightgreen}%d{default} players. Online: {lightgreen}%d{default}."
+        "es"        "El RTV necesita al menos {lightgreen}%d{default} jugadores. Conectados: {lightgreen}%d{default}."
+        "pt"        "O RTV precisa de pelo menos {lightgreen}%d{default} jogadores. Online: {lightgreen}%d{default}."
+        "ru"        "Для RTV нужно минимум {lightgreen}%d{default} игроков. Сейчас: {lightgreen}%d{default}."
+        "chi"       "RTV 至少需要 {lightgreen}%d{default} 名玩家。当前在线: {lightgreen}%d{default}。"
+        "de"        "RTV braucht mindestens {lightgreen}%d{default} Spieler. Online: {lightgreen}%d{default}."
+        "fr"        "Le RTV nécessite au moins {lightgreen}%d{default} joueurs. En ligne : {lightgreen}%d{default}."
+        "pl"        "RTV wymaga co najmniej {lightgreen}%d{default} graczy. Online: {lightgreen}%d{default}."
+        "tr"        "RTV için en az {lightgreen}%d{default} oyuncu gerekli. Çevrimiçi: {lightgreen}%d{default}."
+    }
     "RTV_Initiated"
     {
         "en"        "RTV initiated by {olive}%N {default}({lightgreen}%d{default}/{lightgreen}%d{default})"
@@ -587,5 +599,89 @@
         "fr"        "Égalité détectée entre {green}%d{default} options. Lancement du vote de départage."
         "pl"        "Wykryto remis między {green}%d{default} opcjami. Rozpoczynamy dogrywkę."
         "tr"        "{green}%d{default} seçenek arasında eşitlik var. Eşitlik bozma oylaması başlıyor."
+    }
+    "UnRTV_Done"
+    {
+        "en"        "{olive}%N {default}withdrew their RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "es"        "{olive}%N {default}retiró su RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "pt"        "{olive}%N {default}retirou seu RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "ru"        "{olive}%N {default}отозвал RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "chi"       "{olive}%N {default}撤回了 RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "de"        "{olive}%N {default}hat sein RTV zurückgezogen ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "fr"        "{olive}%N {default}a retiré son RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "pl"        "{olive}%N {default}wycofał swoje RTV ({lightgreen}%d{default}/{lightgreen}%d{default})"
+        "tr"        "{olive}%N {default}RTV oyunu geri çekti ({lightgreen}%d{default}/{lightgreen}%d{default})"
+    }
+    "UnRTV_Not_Voted"
+    {
+        "en"        "You have not voted RTV."
+        "es"        "No votaste RTV."
+        "pt"        "Você não votou RTV."
+        "ru"        "Вы не голосовали за RTV."
+        "chi"       "你还没有投 RTV。"
+        "de"        "Du hast nicht für RTV gestimmt."
+        "fr"        "Vous n'avez pas voté RTV."
+        "pl"        "Nie głosowałeś na RTV."
+        "tr"        "RTV oyu vermediniz."
+    }
+    "Nomlist_Header"
+    {
+        "en"        "Nominated maps ({lightgreen}%d{default}):"
+        "es"        "Mapas nominados ({lightgreen}%d{default}):"
+        "pt"        "Mapas nomeados ({lightgreen}%d{default}):"
+        "ru"        "Номинированные карты ({lightgreen}%d{default}):"
+        "chi"       "已提名的地图 ({lightgreen}%d{default}):"
+        "de"        "Nominierte Karten ({lightgreen}%d{default}):"
+        "fr"        "Cartes nominées ({lightgreen}%d{default}) :"
+        "pl"        "Nominowane mapy ({lightgreen}%d{default}):"
+        "tr"        "Aday haritalar ({lightgreen}%d{default}):"
+    }
+    "Nomlist_Entry"
+    {
+        "en"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "es"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "pt"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "ru"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "chi"       "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "de"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "fr"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "pl"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+        "tr"        "{green}%s {default}({lightgreen}%s{default}) - {olive}%s"
+    }
+    "Nomlist_Empty"
+    {
+        "en"        "No maps have been nominated yet."
+        "es"        "Todavía no se nominó ningún mapa."
+        "pt"        "Nenhum mapa foi nomeado ainda."
+        "ru"        "Пока нет номинированных карт."
+        "chi"       "还没有提名任何地图。"
+        "de"        "Es wurden noch keine Karten nominiert."
+        "fr"        "Aucune carte n'a encore été nominée."
+        "pl"        "Nie nominowano jeszcze żadnej mapy."
+        "tr"        "Henüz aday gösterilen harita yok."
+    }
+    "Group_Min_Players"
+    {
+        "en"        "min. %d players"
+        "es"        "mín. %d jugadores"
+        "pt"        "mín. %d jogadores"
+        "ru"        "мин. %d игроков"
+        "chi"       "至少 %d 名玩家"
+        "de"        "mind. %d Spieler"
+        "fr"        "min. %d joueurs"
+        "pl"        "min. %d graczy"
+        "tr"        "en az %d oyuncu"
+    }
+    "Group_Max_Players"
+    {
+        "en"        "max. %d players"
+        "es"        "máx. %d jugadores"
+        "pt"        "máx. %d jogadores"
+        "ru"        "макс. %d игроков"
+        "chi"       "最多 %d 名玩家"
+        "de"        "max. %d Spieler"
+        "fr"        "max. %d joueurs"
+        "pl"        "maks. %d graczy"
+        "tr"        "en fazla %d oyuncu"
     }
 }

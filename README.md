@@ -1,7 +1,7 @@
 # Umbrella Multimod Interface (UMI)
 
 ![SourceMod](https://img.shields.io/badge/SourceMod-1.12%2B-orange)
-![Version](https://img.shields.io/badge/version-1.1.3-blue)
+![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![License](https://img.shields.io/badge/license-GPLv3-green)
 
 A two-phase map voting system for SourceMod servers that run several mods or map
@@ -43,7 +43,10 @@ and Workshop-aware mapcycle entries. All chat and menu text is translated.
 ## Features
 
 - **Two-phase vote** — category first, map second
-- **Nominations** with `!nominate`, shown first in the phase 2 ballot
+- **Nominations** with `!nominate`, shown first in the phase 2 ballot, and
+  `!nomlist` to see them
+- **Player limits per category**: hide a category from the vote below or above
+  a number of players
 - **RTV** with configurable ratio and startup delay; once a next map is already
   decided, RTV turns into a "skip to it now" vote instead
 - **Tie-break runoffs** for first-place ties in both phases, with a random
@@ -78,8 +81,10 @@ The two default vote sounds ship with the plugin under
 |---|---|---|
 | `!nominate` | everyone | Pick a map for the next phase 2 vote |
 | `!rtv` | everyone | Rock the vote, or skip to the decided next map |
+| `!unrtv` | everyone | Withdraw your RTV |
+| `!nomlist` | everyone | List the nominated maps and who nominated them |
 
-Typing `rtv` or `nominate` in chat without a prefix works too.
+Typing `rtv`, `unrtv`, `nominate` or `nomlist` in chat without a prefix works too.
 
 ## Admin menu
 
@@ -114,6 +119,7 @@ UMI adds a category to the SourceMod admin menu (`!admin`):
 |---|---|---|---|
 | `umi_rtv_ratio` | `0.5` | 0.05-1.0 | Share of human players needed. `0.5` = 50% |
 | `umi_rtv_delay` | `2.0` | 0-60 | Minutes after map start before `!rtv` is allowed |
+| `umi_rtv_min_players` | `0` | 0-64 | Human players needed in game before `!rtv` is allowed. `0` = no minimum |
 
 ### Extend
 
@@ -165,6 +171,30 @@ first-level section is a category, every subkey inside it is a map:
         "aim_map"     {}
         "aim_redline" {}
     }
+}
+```
+
+### Player limits
+
+A category can set `min_players` and `max_players` (human players in game).
+Outside that range it is left out of the phase 1 vote and the random fallback,
+and shows greyed out in `!nominate` with its limit. `0` or a missing key means
+no limit. If no category fits the current player count, all of them are offered.
+
+```
+"Big maps"
+{
+    "min_players" "10"
+
+    "de_nuke"     {}
+    "cs_militia"  {}
+}
+
+"1v1"
+{
+    "max_players" "4"
+
+    "aim_map"     {}
 }
 ```
 
