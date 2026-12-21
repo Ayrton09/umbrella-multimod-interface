@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.2.1"
+#define PLUGIN_VERSION "1.3.0"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -19,6 +19,7 @@
 #define UMI_CONFIG_TEMP_PATH "cfg/sourcemod/umbrella_multimod_interface.cfg.tmp"
 #define UMI_CONFIG_BACKUP_PATH "cfg/sourcemod/umbrella_multimod_interface.cfg.bak"
 #define MAX_TIEBREAK_OPTIONS 16
+#define EXPIRED_CHECKS_BEFORE_VOTE 6 // Timer_CheckTime runs every 10 seconds
 
 public Plugin myinfo = {
     name = PLUGIN_NAME,
@@ -63,6 +64,8 @@ bool g_bHasPrevNextMap = false;
 int g_iExtendCount = 0;
 int g_iTriggerType = 0;
 float g_fMapStartTime = 0.0;
+float g_fRTVCooldownStart = -1.0;
+int g_iExpiredChecks = 0;
 bool g_bAutoVoteFired = false;
 EngineVersion g_GameEngine;
 
@@ -71,7 +74,7 @@ TopMenu g_hTopMenu;
 
 // --- ConVars ---
 ConVar g_cvRTVRatio, g_cvVoteTime, g_cvActionRTV, g_cvActionAuto, g_cvHistory, g_cvExtTime, g_cvMaxExt, g_cvMaxMaps, g_cvRTVDelay, g_cvTieBreakEnable, g_cvSoundStart, g_cvSoundWin;
-ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers, g_cvSortMaps;
+ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers, g_cvSortMaps, g_cvRTVCooldown, g_cvVoteDuration;
 
 public void OnPluginStart() {
     LoadTranslations("umi_multimod.phrases");
@@ -93,6 +96,8 @@ public void OnPluginStart() {
     RegConsoleCmd("sm_rtv", Cmd_RTV);
     RegConsoleCmd("sm_unrtv", Cmd_UnRTV);
     RegConsoleCmd("sm_nomlist", Cmd_NomList);
+    RegAdminCmd("sm_umi_force", Cmd_AdminForce, ADMFLAG_CHANGEMAP, "Starts the UMI map vote.");
+    RegAdminCmd("sm_umi_reload", Cmd_AdminReload, ADMFLAG_CONFIG, "Reloads configs/umi_mapcycle.txt.");
 
     AddCommandListener(Listener_Chat, "say");
     AddCommandListener(Listener_Chat, "say_team");
@@ -116,6 +121,8 @@ public void OnPluginStart() {
     g_cvMaxMaps = CreateConVar("umi_max_options", "6", "Max map options shown in phase 2 vote (filled with nominations first, then random maps).", _, true, 2.0, true, 10.0);
     g_cvRTVMinPlayers = CreateConVar("umi_rtv_min_players", "0", "Minimum human players in game for !rtv to be allowed. 0 = no minimum.", _, true, 0.0, true, 64.0);
     g_cvRTVDelay = CreateConVar("umi_rtv_delay", "2.0", "Minutes after map start before players can use !rtv.", _, true, 0.0, true, 60.0);
+    g_cvRTVCooldown = CreateConVar("umi_rtv_cooldown", "0", "Minutes before !rtv can be used again after a vote ends in Extend Map or is canceled by an admin. 0 = no wait.", _, true, 0.0, true, 60.0);
+    g_cvVoteDuration = CreateConVar("umi_vote_duration", "20", "Seconds each vote phase stays open. Tie-breaks use umi_tiebreak_time.", _, true, 5.0, true, 60.0);
     g_cvTieBreakEnable = CreateConVar("umi_tiebreak_enable", "1", "Tie-break support for first-place ties. 0 = disabled (random fallback), 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvTieBreakTime = CreateConVar("umi_tiebreak_time", "15", "Tie-break vote duration in seconds.", _, true, 5.0, true, 60.0);
     g_cvTieBreakMaxRounds = CreateConVar("umi_tiebreak_max_rounds", "1", "Maximum tie-break rounds before forced random fallback. 0 = no tie-break rounds.", _, true, 0.0, true, 5.0);
@@ -137,6 +144,11 @@ public void OnPluginStart() {
 }
 
 public void OnConfigsExecuted() {
+    // Parsed here and not in OnMapStart: on the first map after a server start
+    // the ConVars still have their defaults there.
+    ReloadMapcycle();
+    PushCurrentMapToHistory();
+
     MigrateLegacySoundDefaults();
     RepairGeneratedSoundConfig();
     PrepareSounds();
@@ -276,20 +288,9 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
         topmenu.GetObjName(object_id, name, sizeof(name));
 
         if (StrEqual(name, "umi_force")) {
-            if (g_bVoteActive || IsVoteInProgress()) {
-                CPrintToChat(param, "%s%T", CHAT_PREFIX, "Admin_Error_VoteActive", param);
-                return;
-            }
-
-            if (g_bChangeOnRoundEnd || !StrEqual(g_sNextMap, "")) {
-                CancelScheduledMapJump();
-                g_bChangeOnRoundEnd = false;
-                ClearNextMapSelection();
-                RestorePreviousNextMap();
-            }
-
-            if (!StartPhase1(3)) {
-                CPrintToChat(param, "%s%T", CHAT_PREFIX, "No_Groups_Loaded", param);
+            char error[32];
+            if (!ForceVote(error, sizeof(error))) {
+                CPrintToChat(param, "%s%T", CHAT_PREFIX, error, param);
             }
         } else if (StrEqual(name, "umi_setnext")) {
             ShowAdminSetNextGroupMenu(param);
@@ -299,6 +300,7 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
                     CancelVote();
                 }
                 ResetVoteFlowState();
+                g_fRTVCooldownStart = GetGameTime();
                 for (int i = 1; i <= MaxClients; i++) {
                     if (IsClientInGame(i) && !IsFakeClient(i)) {
                         CPrintToChat(i, "%s%T", CHAT_PREFIX, "Admin_Action_Canceled", i);
@@ -308,8 +310,7 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
                 CPrintToChat(param, "%s%T", CHAT_PREFIX, "Admin_Error_NoVote", param);
             }
         } else if (StrEqual(name, "umi_extend")) {
-            ExtendMapTimeLimit(g_cvExtTime.IntValue * 60);
-            g_bAutoVoteFired = false;
+            ExtendCurrentMap();
             for (int i = 1; i <= MaxClients; i++) {
                 if (IsClientInGame(i) && !IsFakeClient(i)) {
                     CPrintToChat(i, "%s%T", CHAT_PREFIX, "Admin_Action_Extended", i, g_cvExtTime.IntValue);
@@ -333,11 +334,69 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
                 CPrintToChat(param, "%s%T", CHAT_PREFIX, "Admin_Error_NoNextMap", param);
             }
         } else if (StrEqual(name, "umi_reload")) {
-            ClearCache();
-            ParseCycle();
-            CPrintToChat(param, "%s%T", CHAT_PREFIX, "Admin_Action_Reloaded", param);
+            CPrintToChat(param, "%s%T", CHAT_PREFIX, ReloadMapcycle() ? "Admin_Action_Reloaded" : "No_Groups_Loaded", param);
         }
     }
+}
+
+// On failure, error receives the phrase that explains it.
+bool ForceVote(char[] error, int maxlen) {
+    if (g_bVoteActive || IsVoteInProgress()) {
+        strcopy(error, maxlen, "Admin_Error_VoteActive");
+        return false;
+    }
+
+    if (g_bChangeOnRoundEnd || !StrEqual(g_sNextMap, "")) {
+        CancelScheduledMapJump();
+        DropNextMap();
+    }
+
+    if (!StartPhase1(3)) {
+        strcopy(error, maxlen, "No_Groups_Loaded");
+        return false;
+    }
+    return true;
+}
+
+// Returns false when no category could be loaded.
+bool ReloadMapcycle() {
+    ClearCache();
+    ParseCycle();
+    return g_alGroupNames.Length > 0;
+}
+
+public Action Cmd_AdminForce(int client, int args) {
+    char error[32];
+    if (ForceVote(error, sizeof(error))) {
+        CReplyToCommand(client, "%s%T", CHAT_PREFIX, "Admin_Action_Forced", client);
+    } else {
+        CReplyToCommand(client, "%s%T", CHAT_PREFIX, error, client);
+    }
+    return Plugin_Handled;
+}
+
+public Action Cmd_AdminReload(int client, int args) {
+    CReplyToCommand(client, "%s%T", CHAT_PREFIX, ReloadMapcycle() ? "Admin_Action_Reloaded" : "No_Groups_Loaded", client);
+    return Plugin_Handled;
+}
+
+// Adds umi_extend_time to the map. When the limit already ran out, the overrun
+// is added too, otherwise the extended map could still be out of time.
+void ExtendCurrentMap() {
+    int seconds = g_cvExtTime.IntValue * 60;
+    int timelimit, timeleft;
+    g_bAutoVoteFired = false;
+
+    // Without a limit there is nothing to extend, and adding time would set
+    // one that may already have passed.
+    if (!GetMapTimeLimit(timelimit) || timelimit <= 0) {
+        return;
+    }
+
+    if (GetMapTimeLeft(timeleft) && timeleft < 0) {
+        seconds += RoundToCeil(float(-timeleft) / 60.0) * 60;
+    }
+    ExtendMapTimeLimit(seconds);
 }
 
 void PrepareSounds() {
@@ -448,7 +507,6 @@ void RestorePreviousNextMap() {
 
 public void OnMapStart() {
     ClearCache();
-    ParseCycle();
     PrepareSounds();
 
     g_bVoteActive = false;
@@ -465,6 +523,8 @@ public void OnMapStart() {
     g_iExtendCount = 0;
     g_bAutoVoteFired = false;
     g_fMapStartTime = GetGameTime();
+    g_fRTVCooldownStart = -1.0;
+    g_iExpiredChecks = 0;
 
     for (int i = 1; i <= MaxClients; i++) {
         g_bPlayerRTVd[i] = false;
@@ -472,8 +532,6 @@ public void OnMapStart() {
 
     ClearNextMapSelection();
     strcopy(g_sWinningGroup, sizeof(g_sWinningGroup), "");
-
-    PushCurrentMapToHistory();
 
     CreateTimer(10.0, Timer_CheckTime, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 }
@@ -579,6 +637,13 @@ void ClearNextMapSelection() {
     g_sNextMapTarget[0] = '\0';
     g_sNextWorkshopId[0] = '\0';
     g_bNextMapIsWorkshop = false;
+}
+
+// Forgets the decided next map and gives the engine its previous one back.
+void DropNextMap() {
+    g_bChangeOnRoundEnd = false;
+    ClearNextMapSelection();
+    RestorePreviousNextMap();
 }
 
 void SetNextMapSelection(const char[] mapEntry) {
@@ -797,6 +862,15 @@ bool HasHumanPlayers() {
     return false;
 }
 
+bool HasPlayersInTeams() {
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsValidHumanClient(i) && GetClientTeam(i) > 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsValidHumanClient(int client) {
     return client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client);
 }
@@ -882,14 +956,14 @@ void ResolvePhase1Winner(const char[] win) {
     g_iPhase1TieBreakRounds = 0;
 
     if (StrEqual(win, "@ext")) {
-        ExtendMapTimeLimit(g_cvExtTime.IntValue * 60);
+        ExtendCurrentMap();
+        g_fRTVCooldownStart = GetGameTime();
         g_iExtendCount++;
         for (int i = 1; i <= MaxClients; i++) {
             if (IsClientInGame(i) && !IsFakeClient(i)) {
                 CPrintToChat(i, "%s%T", CHAT_PREFIX, "Vote_Extended", i, g_cvExtTime.IntValue);
             }
         }
-        g_bAutoVoteFired = false;
         ResetVoteFlowState();
         return;
     }
@@ -911,7 +985,7 @@ void StartTieBreakPhase1(Menu sourceMenu, const int[] itemIndexes, int count) {
 
     char title[128];
     Format(title, sizeof(title), "%T", "Menu_Title_Tiebreak_Phase1", LANG_SERVER);
-    tieMenu.SetTitle(title);
+    tieMenu.SetTitle("%s", title);
 
     // Every tied option goes to the runoff, not just the first two.
     char displayA[128], displayB[128];
@@ -951,7 +1025,7 @@ void StartTieBreakPhase2(Menu sourceMenu, const int[] itemIndexes, int count) {
 
     char title[160];
     Format(title, sizeof(title), "%T", "Menu_Title_Tiebreak_Phase2", LANG_SERVER, g_sWinningGroup);
-    tieMenu.SetTitle(title);
+    tieMenu.SetTitle("%s", title);
 
     // Every tied option goes to the runoff, not just the first two.
     char displayA[128], displayB[128];
@@ -1120,7 +1194,7 @@ bool StartPhase1(int trigger) {
     menu.VoteResultCallback = VCB_Phase1;
     char title[128];
     Format(title, sizeof(title), "%T", "Menu_Title_Phase1", LANG_SERVER);
-    menu.SetTitle(title);
+    menu.SetTitle("%s", title);
 
     if (g_iExtendCount < g_cvMaxExt.IntValue) {
         char extText[64];
@@ -1137,7 +1211,7 @@ bool StartPhase1(int trigger) {
     delete groups;
 
     menu.ExitButton = false;
-    if (!menu.DisplayVoteToAll(20)) {
+    if (!menu.DisplayVoteToAll(g_cvVoteDuration.IntValue)) {
         LogError("UMI: Failed to display phase 1 vote.");
         ResetVoteFlowState();
         delete menu;
@@ -1167,6 +1241,10 @@ public int H_Phase1(Menu menu, MenuAction action, int p1, int p2) {
             // Any other cancellation must clear the tie-break flag, otherwise
             // MenuAction_End below leaves g_bVoteActive stuck on.
             g_bPhase1TieBreakActive = false;
+            // Without this, a vote canceled from outside UMI would keep the
+            // RTV votes and nobody could use !rtv again on this map.
+            ResetRTVState();
+            g_fRTVCooldownStart = GetGameTime();
             return 0;
         }
 
@@ -1220,7 +1298,7 @@ public Action Timer_Phase2(Handle timer) {
     menu.VoteResultCallback = VCB_Phase2;
     char title[128];
     Format(title, sizeof(title), "%T", "Menu_Title_Phase2", LANG_SERVER, g_sWinningGroup);
-    menu.SetTitle(title);
+    menu.SetTitle("%s", title);
 
     g_alCurrentVoteOptions.Clear();
     ArrayList alP;
@@ -1236,8 +1314,8 @@ public Action Timer_Phase2(Handle timer) {
             snap.GetKey(i, steam, sizeof(steam));
             g_smPlayerNoms.GetString(steam, nomMap, sizeof(nomMap));
 
-            char mapGroup[64];
-            if (g_smMapToGroup.GetString(nomMap, mapGroup, sizeof(mapGroup)) && StrEqual(mapGroup, g_sWinningGroup)) {
+            // Looked up in the list itself: a map can be in several categories.
+            if (alP.FindString(nomMap) != -1) {
                 if (!IsMapEntryInHistory(nomMap)) {
                     if (g_alCurrentVoteOptions.FindString(nomMap) == -1) {
                         char nomDisplay[64];
@@ -1301,7 +1379,7 @@ public Action Timer_Phase2(Handle timer) {
 
     PlayVoteSound(1);
     menu.ExitButton = false;
-    if (!menu.DisplayVoteToAll(20)) {
+    if (!menu.DisplayVoteToAll(g_cvVoteDuration.IntValue)) {
         LogError("UMI: Failed to display phase 2 vote for group '%s'.", g_sWinningGroup);
         ResetVoteFlowState();
         delete menu;
@@ -1323,6 +1401,10 @@ public int H_Phase2(Menu menu, MenuAction action, int p1, int p2) {
             // Any other cancellation must clear the tie-break flag, otherwise
             // MenuAction_End below leaves g_bVoteActive stuck on.
             g_bPhase2TieBreakActive = false;
+            // Without this, a vote canceled from outside UMI would keep the
+            // RTV votes and nobody could use !rtv again on this map.
+            ResetRTVState();
+            g_fRTVCooldownStart = GetGameTime();
             return 0;
         }
 
@@ -1386,8 +1468,14 @@ void ProcessPhase2Win(const char[] win) {
 }
 
 void PushMapHistory(const char[] map) {
-    if (map[0] == '\0' || g_alMapHistory.FindString(map) != -1) {
+    if (map[0] == '\0') {
         return;
+    }
+
+    // A map played again counts from now, not from the first time.
+    int known = g_alMapHistory.FindString(map);
+    if (known != -1) {
+        g_alMapHistory.Erase(known);
     }
 
     g_alMapHistory.PushString(map);
@@ -1505,6 +1593,21 @@ int GetRTVRequired() {
     return RoundToCeil(GetRealCount() * g_cvRTVRatio.FloatValue);
 }
 
+// Seconds left before !rtv is allowed, 0 or less when it already is.
+float GetRTVWait() {
+    float now = GetGameTime();
+    float wait = g_fMapStartTime + g_cvRTVDelay.FloatValue * 60.0 - now;
+
+    // With a next map already decided, RTV only skips to it: no cooldown.
+    if (g_fRTVCooldownStart >= 0.0 && StrEqual(g_sNextMap, "")) {
+        float cooldown = g_fRTVCooldownStart + g_cvRTVCooldown.FloatValue * 60.0 - now;
+        if (cooldown > wait) {
+            wait = cooldown;
+        }
+    }
+    return wait;
+}
+
 bool HasRTVMinPlayers() {
     return GetRealCount() >= g_cvRTVMinPlayers.IntValue;
 }
@@ -1552,9 +1655,9 @@ public Action Cmd_RTV(int client, int args) {
         return Plugin_Handled;
     }
 
-    float elapsed = GetGameTime() - g_fMapStartTime;
-    if (elapsed < g_cvRTVDelay.FloatValue * 60.0) {
-        int diff = RoundToNearest((g_cvRTVDelay.FloatValue * 60.0) - elapsed);
+    float wait = GetRTVWait();
+    if (wait > 0.0) {
+        int diff = RoundToCeil(wait);
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Denied", client, diff / 60, diff % 60);
         return Plugin_Handled;
     }
@@ -1641,24 +1744,39 @@ void GetNominatorName(const char[] steam, char[] name, int maxlen) {
 }
 
 public Action Cmd_Nominate(int client, int args) {
+    char query[64];
+    GetCmdArgString(query, sizeof(query));
+    StartNominate(client, query);
+    return Plugin_Handled;
+}
+
+// Opens the category menu, or nominates by full or partial map name.
+void StartNominate(int client, char query[64]) {
     if (!IsValidHumanClient(client)) {
-        return Plugin_Handled;
+        return;
     }
 
     if (!StrEqual(g_sNextMap, "")) {
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Denied_Decided", client, g_sNextMap);
-        return Plugin_Handled;
+        return;
     }
 
     if (g_alGroupNames.Length == 0) {
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "No_Groups_Loaded", client);
-        return Plugin_Handled;
+        return;
+    }
+
+    StripQuotes(query);
+    TrimString(query);
+    if (query[0] != '\0') {
+        NominateByName(client, query);
+        return;
     }
 
     Menu m = new Menu(H_NomGroup);
     char title[128];
     Format(title, sizeof(title), "%T", "Menu_Title_Nominate_Mod", client);
-    m.SetTitle(title);
+    m.SetTitle("%s", title);
     ArrayList available = GetAvailableGroups();
     for (int i = 0; i < g_alGroupNames.Length; i++) {
         char n[64];
@@ -1670,18 +1788,153 @@ public Action Cmd_Nominate(int client, int args) {
 
         // Shown greyed out with its limit, so players know why it is missing
         // from the vote.
-        int limit = GetGroupPlayerLimitBroken(n);
-        char d[128];
-        if (limit > 0) {
-            Format(d, sizeof(d), "%s (%T)", n, "Group_Min_Players", client, limit);
-        } else {
-            Format(d, sizeof(d), "%s (%T)", n, "Group_Max_Players", client, -limit);
-        }
+        char limitText[64], d[128];
+        FormatGroupLimit(client, n, limitText, sizeof(limitText));
+        Format(d, sizeof(d), "%s (%s)", n, limitText);
         m.AddItem(n, d, ITEMDRAW_DISABLED);
     }
     delete available;
     m.Display(client, 20);
-    return Plugin_Handled;
+}
+
+void NominateByName(int client, const char[] query) {
+    ArrayList matches = FindMapsByName(query);
+    if (matches.Length == 0) {
+        delete matches;
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Not_Found", client);
+        return;
+    }
+
+    ArrayList nominated = GetNominatedMaps();
+    ArrayList available = GetAvailableGroups();
+    char map[64], reason[64];
+
+    if (matches.Length == 1) {
+        matches.GetString(0, map, sizeof(map));
+        if (IsNominationBlocked(client, map, nominated, available, reason, sizeof(reason))) {
+            char mapDisplay[64];
+            GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
+            CPrintToChat(client, "%s{green}%s {default}(%s)", CHAT_PREFIX, mapDisplay, reason);
+        } else {
+            NominateMap(client, map);
+        }
+    } else {
+        Menu m = new Menu(H_NomMap);
+        char title[128];
+        Format(title, sizeof(title), "%T", "Menu_Title_Nominate_Map", client, query);
+        m.SetTitle("%s", title);
+        for (int i = 0; i < matches.Length; i++) {
+            matches.GetString(i, map, sizeof(map));
+            AddNominateItem(m, client, map, nominated, available);
+        }
+        m.Display(client, 20);
+    }
+
+    delete available;
+    delete nominated;
+    delete matches;
+}
+
+// Maps whose entry or displayed name contains the text. An exact name wins
+// over partial matches, so "de_dust" does not also bring "de_dust2".
+ArrayList FindMapsByName(const char[] query) {
+    ArrayList matches = new ArrayList(ByteCountToCells(64));
+    for (int g = 0; g < g_alGroupNames.Length; g++) {
+        char group[64];
+        g_alGroupNames.GetString(g, group, sizeof(group));
+        ArrayList maps;
+        if (!g_smGroupMaps.GetValue(group, maps) || maps == null) {
+            continue;
+        }
+
+        for (int i = 0; i < maps.Length; i++) {
+            char map[64], mapDisplay[64];
+            maps.GetString(i, map, sizeof(map));
+            GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
+
+            if (StrEqual(map, query, false) || StrEqual(mapDisplay, query, false)) {
+                matches.Clear();
+                matches.PushString(map);
+                return matches;
+            }
+            // The same map can be listed in several categories.
+            if ((StrContains(map, query, false) != -1 || StrContains(mapDisplay, query, false) != -1) && matches.FindString(map) == -1) {
+                matches.PushString(map);
+            }
+        }
+    }
+
+    if (g_cvSortMaps.BoolValue) {
+        matches.SortCustom(SortByDisplayName);
+    }
+    return matches;
+}
+
+ArrayList GetNominatedMaps() {
+    ArrayList nominated = new ArrayList(ByteCountToCells(64));
+    StringMapSnapshot snap = g_smPlayerNoms.Snapshot();
+    for (int i = 0; i < snap.Length; i++) {
+        char k[32], v[64];
+        snap.GetKey(i, k, sizeof(k));
+        g_smPlayerNoms.GetString(k, v, sizeof(v));
+        if (v[0] != '\0' && nominated.FindString(v) == -1) {
+            nominated.PushString(v);
+        }
+    }
+    delete snap;
+    return nominated;
+}
+
+bool IsNominationBlocked(int client, const char[] map, ArrayList nominated, ArrayList available, char[] reason, int maxlen) {
+    if (IsMapEntryInHistory(map)) {
+        Format(reason, maxlen, "%T", "Recently_Played", client);
+        return true;
+    }
+    if (nominated.FindString(map) != -1) {
+        Format(reason, maxlen, "%T", "Already_Nominated", client);
+        return true;
+    }
+
+    if (!IsMapInGroups(map, available)) {
+        char group[64];
+        g_smMapToGroup.GetString(map, group, sizeof(group));
+        FormatGroupLimit(client, group, reason, maxlen);
+        return true;
+    }
+    return false;
+}
+
+bool IsMapInGroups(const char[] map, ArrayList groups) {
+    for (int i = 0; i < groups.Length; i++) {
+        char group[64];
+        groups.GetString(i, group, sizeof(group));
+        ArrayList maps;
+        if (g_smGroupMaps.GetValue(group, maps) && maps != null && maps.FindString(map) != -1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AddNominateItem(Menu menu, int client, const char[] map, ArrayList nominated, ArrayList available) {
+    char mapDisplay[64], reason[64];
+    GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
+    if (IsNominationBlocked(client, map, nominated, available, reason, sizeof(reason))) {
+        char text[128];
+        Format(text, sizeof(text), "%s (%s)", mapDisplay, reason);
+        menu.AddItem(map, text, ITEMDRAW_DISABLED);
+    } else {
+        menu.AddItem(map, mapDisplay);
+    }
+}
+
+void FormatGroupLimit(int client, const char[] group, char[] text, int maxlen) {
+    int limit = GetGroupPlayerLimitBroken(group);
+    if (limit > 0) {
+        Format(text, maxlen, "%T", "Group_Min_Players", client, limit);
+    } else {
+        Format(text, maxlen, "%T", "Group_Max_Players", client, -limit);
+    }
 }
 
 public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
@@ -1692,7 +1945,7 @@ public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
         Menu m2 = new Menu(H_NomMap);
         char title[128];
         Format(title, sizeof(title), "%T", "Menu_Title_Nominate_Map", p1, g);
-        m2.SetTitle(title);
+        m2.SetTitle("%s", title);
 
         ArrayList al = GetGroupMenuMaps(g);
         if (al == null) {
@@ -1702,37 +1955,14 @@ public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
             return 0;
         }
 
-        // Build the nominated-map lookup once instead of snapshotting per map.
-        ArrayList nominated = new ArrayList(ByteCountToCells(64));
-        StringMapSnapshot snap = g_smPlayerNoms.Snapshot();
-        for (int j = 0; j < snap.Length; j++) {
-            char k[32], v[64];
-            snap.GetKey(j, k, sizeof(k));
-            g_smPlayerNoms.GetString(k, v, sizeof(v));
-            if (v[0] != '\0' && nominated.FindString(v) == -1) {
-                nominated.PushString(v);
-            }
-        }
-        delete snap;
-
+        ArrayList nominated = GetNominatedMaps();
+        ArrayList available = GetAvailableGroups();
         for (int i = 0; i < al.Length; i++) {
             char map[64];
-            char mapDisplay[64];
             al.GetString(i, map, sizeof(map));
-            GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
-
-            if (IsMapEntryInHistory(map)) {
-                char disp[128];
-                Format(disp, sizeof(disp), "%s (%T)", mapDisplay, "Recently_Played", p1);
-                m2.AddItem(map, disp, ITEMDRAW_DISABLED);
-            } else if (nominated.FindString(map) != -1) {
-                char d[128];
-                Format(d, sizeof(d), "%s (%T)", mapDisplay, "Already_Nominated", p1);
-                m2.AddItem(map, d, ITEMDRAW_DISABLED);
-            } else {
-                m2.AddItem(map, mapDisplay);
-            }
+            AddNominateItem(m2, p1, map, nominated, available);
         }
+        delete available;
         delete nominated;
         delete al;
         m2.Display(p1, 20);
@@ -1744,42 +1974,46 @@ public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
 
 public int H_NomMap(Menu m, MenuAction a, int p1, int p2) {
     if (a == MenuAction_Select) {
-        char map[64], steam[32];
-        char mapDisplay[64], workshopId[32], workshopMap[64];
+        char map[64];
         m.GetItem(p2, map, sizeof(map));
-        GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
-        bool isWorkshop = GetWorkshopInfoForEntry(map, workshopId, sizeof(workshopId), workshopMap, sizeof(workshopMap));
-
-        if (!isWorkshop) {
-            bool valid = IsMapValid(map);
-            if (g_cvStrictMapValidation.BoolValue && !valid) {
-                CPrintToChat(p1, "%s%T", CHAT_PREFIX, "Nominate_Invalid_Map", p1, mapDisplay);
-                LogError("UMI: Nomination blocked for invalid map '%s'.", map);
-                return 0;
-            }
-            if (!valid) {
-                DebugLog("Nomination map '%s' accepted in soft validation mode.", map);
-            }
-        } else {
-            DebugLog("Nomination workshop entry '%s' (%s).", mapDisplay, workshopId);
-        }
-        if (!GetClientAuthId(p1, AuthId_Steam2, steam, sizeof(steam), true)) {
-            CPrintToChat(p1, "%s%T", CHAT_PREFIX, "Nominate_SteamID_NotReady", p1);
-            return 0;
-        }
-        g_smPlayerNoms.SetString(steam, map);
-
-        char grp[64];
-        g_smMapToGroup.GetString(map, grp, sizeof(grp));
-        for (int i = 1; i <= MaxClients; i++) {
-            if (IsClientInGame(i) && !IsFakeClient(i)) {
-                CPrintToChat(i, "%s%T", CHAT_PREFIX, "Map_Nominated", i, p1, mapDisplay, grp);
-            }
-        }
+        NominateMap(p1, map);
     } else if (a == MenuAction_End) {
         delete m;
     }
     return 0;
+}
+
+void NominateMap(int client, const char[] map) {
+    char steam[32], mapDisplay[64], workshopId[32], workshopMap[64];
+    GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
+
+    if (!GetWorkshopInfoForEntry(map, workshopId, sizeof(workshopId), workshopMap, sizeof(workshopMap))) {
+        bool valid = IsMapValid(map);
+        if (g_cvStrictMapValidation.BoolValue && !valid) {
+            CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Invalid_Map", client, mapDisplay);
+            LogError("UMI: Nomination blocked for invalid map '%s'.", map);
+            return;
+        }
+        if (!valid) {
+            DebugLog("Nomination map '%s' accepted in soft validation mode.", map);
+        }
+    } else {
+        DebugLog("Nomination workshop entry '%s' (%s).", mapDisplay, workshopId);
+    }
+
+    if (!GetClientAuthId(client, AuthId_Steam2, steam, sizeof(steam), true)) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_SteamID_NotReady", client);
+        return;
+    }
+    g_smPlayerNoms.SetString(steam, map);
+
+    char grp[64];
+    g_smMapToGroup.GetString(map, grp, sizeof(grp));
+    for (int i = 1; i <= MaxClients; i++) {
+        if (IsClientInGame(i) && !IsFakeClient(i)) {
+            CPrintToChat(i, "%s%T", CHAT_PREFIX, "Map_Nominated", i, client, mapDisplay, grp);
+        }
+    }
 }
 
 public Action Listener_Chat(int client, const char[] cmd, int argc) {
@@ -1787,7 +2021,7 @@ public Action Listener_Chat(int client, const char[] cmd, int argc) {
         return Plugin_Continue;
     }
 
-    char t[32];
+    char t[80];
     GetCmdArgString(t, sizeof(t));
     StripQuotes(t);
     TrimString(t);
@@ -1796,8 +2030,10 @@ public Action Listener_Chat(int client, const char[] cmd, int argc) {
         Cmd_RTV(client, 0);
     } else if (StrEqual(t, "unrtv", false)) {
         Cmd_UnRTV(client, 0);
-    } else if (StrEqual(t, "nominate", false)) {
-        Cmd_Nominate(client, 0);
+    } else if (StrEqual(t, "nominate", false) || strncmp(t, "nominate ", 9, false) == 0) {
+        char query[64];
+        strcopy(query, sizeof(query), t[8]);
+        StartNominate(client, query);
     } else if (StrEqual(t, "nomlist", false)) {
         Cmd_NomList(client, 0);
     }
@@ -1818,7 +2054,17 @@ public Action Timer_CheckTime(Handle t) {
     }
 
     float voteWindow = g_cvVoteTime.FloatValue * 60.0;
-    if (tl > 0 && float(tl) <= voteWindow && !g_bVoteActive && !g_bAutoVoteFired) {
+
+    // Players can join after the limit ran out on an empty server. The game
+    // normally restarts the clock then, so only vote if it stays expired.
+    if (tl <= 0 && voteWindow > 0.0 && HasPlayersInTeams()) {
+        g_iExpiredChecks++;
+    } else {
+        g_iExpiredChecks = 0;
+    }
+
+    bool voteTime = (tl > 0 && float(tl) <= voteWindow) || g_iExpiredChecks >= EXPIRED_CHECKS_BEFORE_VOTE;
+    if (voteTime && !g_bVoteActive && !g_bAutoVoteFired) {
         // SourceMod timers keep running while the server hibernates, so an
         // empty server would otherwise vote with no voters and jump to a
         // random map every time the limit runs out.
@@ -1831,8 +2077,11 @@ public Action Timer_CheckTime(Handle t) {
             } else {
                 DebugLog("Auto-vote trigger skipped because phase 1 could not start.");
             }
+            return Plugin_Continue;
         }
-    } else if (tl <= 0 && !StrEqual(g_sNextMap, "")) {
+    }
+
+    if (tl <= 0 && !StrEqual(g_sNextMap, "")) {
         ScheduleMapJump(1.0);
     }
     return Plugin_Continue;
@@ -1855,23 +2104,21 @@ public Action Timer_Jump(Handle t) {
     if (g_bNextMapIsWorkshop) {
         if (!TryChangeToWorkshopMap(g_sNextWorkshopId, g_sNextMapTarget)) {
             LogError("UMI: Workshop map change failed for '%s' (id=%s).", g_sNextMap, g_sNextWorkshopId);
-            ClearNextMapSelection();
+            DropNextMap();
         }
         return Plugin_Handled;
     }
 
     if (g_sNextMapTarget[0] == '\0') {
         LogError("UMI: No map target set for next map '%s'.", g_sNextMap);
-        ClearNextMapSelection();
+        DropNextMap();
         return Plugin_Stop;
     }
 
     char resolved[PLATFORM_MAX_PATH];
     if (FindMap(g_sNextMapTarget, resolved, sizeof(resolved)) == FindMap_NotFound) {
         LogError("UMI: Map '%s' was not found on the server; map change canceled.", g_sNextMapTarget);
-        g_bChangeOnRoundEnd = false;
-        ClearNextMapSelection();
-        RestorePreviousNextMap();
+        DropNextMap();
         return Plugin_Stop;
     }
 
@@ -1908,7 +2155,7 @@ void ShowAdminSetNextGroupMenu(int client) {
     Menu m = new Menu(H_AdminSetNextGroup);
     char title[128];
     Format(title, sizeof(title), "%T", "Admin_Menu_SetNext", client);
-    m.SetTitle(title);
+    m.SetTitle("%s", title);
     for (int i = 0; i < g_alGroupNames.Length; i++) {
         char n[64];
         g_alGroupNames.GetString(i, n, sizeof(n));
@@ -1932,7 +2179,7 @@ void ShowAdminSetNextMapMenu(int client, const char[] group) {
     Menu m = new Menu(H_AdminSetNextMap);
     char title[128];
     Format(title, sizeof(title), "%T", "Admin_Menu_SetNext", client);
-    m.SetTitle(title);
+    m.SetTitle("%s", title);
 
     ArrayList al = GetGroupMenuMaps(group);
     if (al == null) {
@@ -1972,7 +2219,7 @@ void ShowAdminSetNextTimingMenu(int client) {
     char selectedDisplay[64];
     GetMapEntryDisplayName(g_sAdminSelectedMap[client], selectedDisplay, sizeof(selectedDisplay));
     Format(title, sizeof(title), "%T\n ", "Admin_Menu_SetNext_Timing", client, selectedDisplay);
-    m.SetTitle(title);
+    m.SetTitle("%s", title);
 
     char opt1[64], opt2[64], opt3[64];
     Format(opt1, sizeof(opt1), "%T", "Admin_Menu_Timing_Now", client);

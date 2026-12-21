@@ -684,4 +684,28 @@
         "pl"        "maks. %d graczy"
         "tr"        "en fazla %d oyuncu"
     }
+    "Nominate_Not_Found"
+    {
+        "en"        "No map matches that name. Use {green}!nominate{default} to see the list."
+        "es"        "Ningún mapa coincide con ese nombre. Usá {green}!nominate{default} para ver la lista."
+        "pt"        "Nenhum mapa corresponde a esse nome. Use {green}!nominate{default} para ver a lista."
+        "ru"        "Карта с таким названием не найдена. Список карт: {green}!nominate{default}."
+        "chi"       "没有找到匹配的地图。输入 {green}!nominate{default} 查看列表。"
+        "de"        "Keine Karte passt zu diesem Namen. Mit {green}!nominate{default} siehst du die Liste."
+        "fr"        "Aucune carte ne correspond à ce nom. Utilisez {green}!nominate{default} pour voir la liste."
+        "pl"        "Żadna mapa nie pasuje do tej nazwy. Użyj {green}!nominate{default}, aby zobaczyć listę."
+        "tr"        "Bu isimle eşleşen harita yok. Liste için {green}!nominate{default} yazın."
+    }
+    "Admin_Action_Forced"
+    {
+        "en"        "Map vote started."
+        "es"        "Votación de mapa iniciada."
+        "pt"        "Votação de mapa iniciada."
+        "ru"        "Голосование за карту запущено."
+        "chi"       "地图投票已开始。"
+        "de"        "Kartenabstimmung gestartet."
+        "fr"        "Vote de carte lancé."
+        "pl"        "Rozpoczęto głosowanie na mapę."
+        "tr"        "Harita oylaması başlatıldı."
+    }
 }

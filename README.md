@@ -1,7 +1,7 @@
 # Umbrella Multimod Interface (UMI)
 
 ![SourceMod](https://img.shields.io/badge/SourceMod-1.12%2B-orange)
-![Version](https://img.shields.io/badge/version-1.2.1-blue)
+![Version](https://img.shields.io/badge/version-1.3.0-blue)
 ![License](https://img.shields.io/badge/license-GPLv3-green)
 
 A two-phase map voting system for SourceMod servers that run several mods or map
@@ -80,11 +80,19 @@ The two default vote sounds ship with the plugin under
 | Command | Access | Description |
 |---|---|---|
 | `!nominate` | everyone | Pick a map for the next phase 2 vote |
+| `!nominate <name>` | everyone | Nominate by full or partial name; several matches open a menu with them |
 | `!rtv` | everyone | Rock the vote, or skip to the decided next map |
 | `!unrtv` | everyone | Withdraw your RTV |
 | `!nomlist` | everyone | List the nominated maps and who nominated them |
 
 Typing `rtv`, `unrtv`, `nominate` or `nomlist` in chat without a prefix works too.
+
+Admin commands, usable from the server console and RCON:
+
+| Command | Flag | Description |
+|---|---|---|
+| `sm_umi_force` | `changemap` | Start the map vote now |
+| `sm_umi_reload` | `config` | Reload `umi_mapcycle.txt` (clears current nominations) |
 
 ## Admin menu
 
@@ -106,6 +114,7 @@ UMI adds a category to the SourceMod admin menu (`!admin`):
 | ConVar | Default | Range | Description |
 |---|---|---|---|
 | `umi_vote_start_time` | `3.0` | 0-60 | Minutes before map end to auto-start a vote. `0` disables it. Needs a `mp_timelimit` to be set |
+| `umi_vote_duration` | `20` | 5-60 | Seconds each phase stays open. Runoffs use `umi_tiebreak_time` |
 | `umi_max_options` | `6` | 2-10 | Map options in the phase 2 ballot (nominations first, then random) |
 | `umi_history_size` | `10` | 0-100 | Recent maps excluded from nominations and phase 2. `0` disables |
 | `umi_action_auto` | `1` | 0-1 | After an auto vote: `0` change now, `1` change at round end |
@@ -120,6 +129,7 @@ UMI adds a category to the SourceMod admin menu (`!admin`):
 |---|---|---|---|
 | `umi_rtv_ratio` | `0.5` | 0.05-1.0 | Share of human players needed. `0.5` = 50% |
 | `umi_rtv_delay` | `2.0` | 0-60 | Minutes after map start before `!rtv` is allowed |
+| `umi_rtv_cooldown` | `0` | 0-60 | Minutes before `!rtv` can be used again after a vote ends in Extend Map or an admin cancels it. `0` = no wait |
 | `umi_rtv_min_players` | `0` | 0-64 | Human players needed in game before `!rtv` is allowed. `0` = no minimum |
 
 ### Extend
