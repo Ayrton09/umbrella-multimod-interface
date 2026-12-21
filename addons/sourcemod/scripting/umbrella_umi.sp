@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.2.0"
+#define PLUGIN_VERSION "1.2.1"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -71,7 +71,7 @@ TopMenu g_hTopMenu;
 
 // --- ConVars ---
 ConVar g_cvRTVRatio, g_cvVoteTime, g_cvActionRTV, g_cvActionAuto, g_cvHistory, g_cvExtTime, g_cvMaxExt, g_cvMaxMaps, g_cvRTVDelay, g_cvTieBreakEnable, g_cvSoundStart, g_cvSoundWin;
-ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers;
+ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers, g_cvSortMaps;
 
 public void OnPluginStart() {
     LoadTranslations("umi_multimod.phrases");
@@ -124,6 +124,7 @@ public void OnPluginStart() {
     g_cvDebug = CreateConVar("umi_debug", "0", "Verbose debug logs in server console/logs. 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvStrictMapValidation = CreateConVar("umi_strict_map_validation", "1", "Strict map validation for mapcycle and nominations. 1 = strict (ignore maps that fail IsMapValid), 0 = soft (allow them).", _, true, 0.0, true, 1.0);
     g_cvEmptySkipVote = CreateConVar("umi_empty_skip_vote", "1", "Skip the time-based vote while no human players are in game. 1 = skip (the game resets the map clock when players join), 0 = vote anyway and change to a random map.", _, true, 0.0, true, 1.0);
+    g_cvSortMaps = CreateConVar("umi_sort_maps", "0", "Map order in the nomination and admin menus. 0 = mapcycle file order, 1 = alphabetical by displayed name.", _, true, 0.0, true, 1.0);
     g_cvSoundStart = CreateConVar("umi_sound_start", SOUND_START_DEFAULT, "Sound path played when votes start (phase 1, phase 2, or fallback tie-break).");
     g_cvSoundWin = CreateConVar("umi_sound_win", SOUND_WIN_DEFAULT, "Sound path played when a map winner is decided.");
 
@@ -521,6 +522,31 @@ void GetMapEntryDisplayName(const char[] mapEntry, char[] display, int maxlen) {
     if (!g_smMapDisplay.GetString(mapEntry, display, maxlen)) {
         strcopy(display, maxlen, mapEntry);
     }
+}
+
+// Copy of a group's maps in menu order, or null when the group has none.
+// The caller must delete it.
+ArrayList GetGroupMenuMaps(const char[] group) {
+    ArrayList maps;
+    if (!g_smGroupMaps.GetValue(group, maps) || maps == null || maps.Length == 0) {
+        return null;
+    }
+
+    ArrayList sorted = maps.Clone();
+    if (g_cvSortMaps.BoolValue) {
+        sorted.SortCustom(SortByDisplayName);
+    }
+    return sorted;
+}
+
+public int SortByDisplayName(int index1, int index2, Handle array, Handle hndl) {
+    ArrayList maps = view_as<ArrayList>(array);
+    char map1[64], map2[64], display1[64], display2[64];
+    maps.GetString(index1, map1, sizeof(map1));
+    maps.GetString(index2, map2, sizeof(map2));
+    GetMapEntryDisplayName(map1, display1, sizeof(display1));
+    GetMapEntryDisplayName(map2, display2, sizeof(display2));
+    return strcmp(display1, display2, false);
 }
 
 bool GetWorkshopInfoForEntry(const char[] mapEntry, char[] workshopId, int workshopIdLen, char[] workshopMap, int workshopMapLen) {
@@ -1668,9 +1694,8 @@ public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
         Format(title, sizeof(title), "%T", "Menu_Title_Nominate_Map", p1, g);
         m2.SetTitle(title);
 
-        ArrayList al;
-        g_smGroupMaps.GetValue(g, al);
-        if (al == null || al.Length == 0) {
+        ArrayList al = GetGroupMenuMaps(g);
+        if (al == null) {
             CPrintToChat(p1, "%s%T", CHAT_PREFIX, "Group_Unavailable_Reloaded", p1, g);
             DebugLog("Nomination group '%s' unavailable for client %d (menu stale after reload).", g, p1);
             delete m2;
@@ -1709,6 +1734,7 @@ public int H_NomGroup(Menu m, MenuAction a, int p1, int p2) {
             }
         }
         delete nominated;
+        delete al;
         m2.Display(p1, 20);
     } else if (a == MenuAction_End) {
         delete m;
@@ -1908,9 +1934,8 @@ void ShowAdminSetNextMapMenu(int client, const char[] group) {
     Format(title, sizeof(title), "%T", "Admin_Menu_SetNext", client);
     m.SetTitle(title);
 
-    ArrayList al;
-    g_smGroupMaps.GetValue(group, al);
-    if (al == null || al.Length == 0) {
+    ArrayList al = GetGroupMenuMaps(group);
+    if (al == null) {
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "Group_Unavailable_Reloaded", client, group);
         DebugLog("Admin group '%s' unavailable for client %d (menu stale after reload).", group, client);
         delete m;
@@ -1924,6 +1949,7 @@ void ShowAdminSetNextMapMenu(int client, const char[] group) {
         GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
         m.AddItem(map, mapDisplay);
     }
+    delete al;
     m.ExitButton = true;
     m.Display(client, MENU_TIME_FOREVER);
 }
