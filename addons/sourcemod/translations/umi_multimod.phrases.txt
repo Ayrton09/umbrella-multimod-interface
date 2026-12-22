@@ -108,6 +108,30 @@
         "pl"        "Odmowa dostępu. RTV za {lightgreen}%02d:%02d{default}."
         "tr"        "Erişim reddedildi. RTV {lightgreen}%02d:%02d{default}."
     }
+    "RTV_Disabled"
+    {
+        "en"        "RTV is disabled on this server."
+        "es"        "El RTV está desactivado en este servidor."
+        "pt"        "O RTV está desativado neste servidor."
+        "ru"        "RTV отключен на этом сервере."
+        "chi"       "本服务器已禁用 RTV。"
+        "de"        "RTV ist auf diesem Server deaktiviert."
+        "fr"        "Le RTV est désactivé sur ce serveur."
+        "pl"        "RTV jest wyłączone na tym serwerze."
+        "tr"        "RTV bu sunucuda devre dışı."
+    }
+    "Nominate_Disabled"
+    {
+        "en"        "Nominations are disabled on this server."
+        "es"        "Las nominaciones están desactivadas en este servidor."
+        "pt"        "As nomeações estão desativadas neste servidor."
+        "ru"        "Номинации отключены на этом сервере."
+        "chi"       "本服务器已禁用地图提名。"
+        "de"        "Nominierungen sind auf diesem Server deaktiviert."
+        "fr"        "Les nominations sont désactivées sur ce serveur."
+        "pl"        "Nominacje są wyłączone na tym serwerze."
+        "tr"        "Aday gösterme bu sunucuda devre dışı."
+    }
     "RTV_Min_Players"
     {
         "en"        "RTV needs at least {lightgreen}%d{default} players. Online: {lightgreen}%d{default}."
@@ -167,6 +191,30 @@
         "fr"        "Carte gagnante: {green}%s{default}. Fin de manche."
         "pl"        "Zwycięska mapa: {green}%s{default}. Koniec rundy."
         "tr"        "Kazanan harita: {green}%s{default}. Raund sonunda."
+    }
+    "Vote_Warning"
+    {
+        "en"        "Map vote starts in {lightgreen}%d seconds{default}."
+        "es"        "La votación de mapa empieza en {lightgreen}%d segundos{default}."
+        "pt"        "A votação de mapa começa em {lightgreen}%d segundos{default}."
+        "ru"        "Голосование за карту начнется через {lightgreen}%d сек.{default}"
+        "chi"       "地图投票将在 {lightgreen}%d 秒{default}后开始。"
+        "de"        "Die Kartenabstimmung beginnt in {lightgreen}%d Sekunden{default}."
+        "fr"        "Le vote de carte commence dans {lightgreen}%d secondes{default}."
+        "pl"        "Głosowanie na mapę za {lightgreen}%d sek.{default}"
+        "tr"        "Harita oylaması {lightgreen}%d saniye{default} içinde başlıyor."
+    }
+    "Vote_Countdown"
+    {
+        "en"        "Map vote in %d"
+        "es"        "Votación de mapa en %d"
+        "pt"        "Votação de mapa em %d"
+        "ru"        "Голосование за карту: %d"
+        "chi"       "地图投票倒计时：%d"
+        "de"        "Kartenabstimmung in %d"
+        "fr"        "Vote de carte dans %d"
+        "pl"        "Głosowanie na mapę za %d"
+        "tr"        "Harita oylaması: %d"
     }
     "Map_Changing_In"
     {

@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.3.0"
+#define PLUGIN_VERSION "1.4.0"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -37,10 +37,14 @@ StringMap g_smMapWorkshopId;
 StringMap g_smMapWorkshopMap;
 StringMap g_smGroupMinPlayers;
 StringMap g_smGroupMaxPlayers;
+StringMap g_smGroupExec;
+StringMap g_smMapExec; // Keyed by "group/map": a map can be in several categories
+StringMap g_smSetSounds; // Sounds of umi_sound_set, by event name or second
 StringMap g_smPlayerNoms;
 ArrayList g_alMapHistory;
 ArrayList g_alCurrentVoteOptions;
 char g_sAdminSelectedMap[MAXPLAYERS + 1][64];
+char g_sAdminSelectedGroup[MAXPLAYERS + 1][64];
 
 // --- Estado ---
 bool g_bVoteActive = false;
@@ -51,12 +55,15 @@ bool g_bPhase2TieBreakActive = false;
 int g_iPhase1TieBreakRounds = 0;
 int g_iPhase2TieBreakRounds = 0;
 Handle g_hPhase2Timer = null;
+Handle g_hWarningTimer = null;
+int g_iWarningLeft = 0;
 Handle g_hMapJumpTimer = null;
 int g_iVotesRTV = 0;
 bool g_bPlayerRTVd[MAXPLAYERS + 1];
 char g_sWinningGroup[64];
 char g_sNextMap[64];
 char g_sNextMapTarget[64];
+char g_sNextGroup[64]; // Survives the map change, see ExecuteMapConfigs()
 char g_sNextWorkshopId[32];
 bool g_bNextMapIsWorkshop = false;
 char g_sPrevNextMap[64];
@@ -67,6 +74,7 @@ float g_fMapStartTime = 0.0;
 float g_fRTVCooldownStart = -1.0;
 int g_iExpiredChecks = 0;
 bool g_bAutoVoteFired = false;
+bool g_bSoundsReady = false;
 EngineVersion g_GameEngine;
 
 // --- Admin Menu ---
@@ -74,7 +82,9 @@ TopMenu g_hTopMenu;
 
 // --- ConVars ---
 ConVar g_cvRTVRatio, g_cvVoteTime, g_cvActionRTV, g_cvActionAuto, g_cvHistory, g_cvExtTime, g_cvMaxExt, g_cvMaxMaps, g_cvRTVDelay, g_cvTieBreakEnable, g_cvSoundStart, g_cvSoundWin;
-ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers, g_cvSortMaps, g_cvRTVCooldown, g_cvVoteDuration;
+ConVar g_cvTieBreakTime, g_cvTieBreakMaxRounds, g_cvTieBreakAnnounce, g_cvTieBreakSound, g_cvDebug, g_cvStrictMapValidation, g_cvEmptySkipVote, g_cvRTVMinPlayers, g_cvSortMaps, g_cvRTVCooldown, g_cvVoteDuration, g_cvRTVEnable, g_cvNominateEnable;
+ConVar g_cvVoteWarning, g_cvWarningDisplay, g_cvSoundSet;
+Handle g_hHudSync = null; // Stays null in games without HUD text
 
 public void OnPluginStart() {
     LoadTranslations("umi_multimod.phrases");
@@ -88,7 +98,11 @@ public void OnPluginStart() {
     g_smMapWorkshopMap = new StringMap();
     g_smGroupMinPlayers = new StringMap();
     g_smGroupMaxPlayers = new StringMap();
+    g_smGroupExec = new StringMap();
+    g_smMapExec = new StringMap();
+    g_smSetSounds = new StringMap();
     g_smPlayerNoms = new StringMap();
+    g_hHudSync = CreateHudSynchronizer();
     g_alMapHistory = new ArrayList(ByteCountToCells(64));
     g_alCurrentVoteOptions = new ArrayList(ByteCountToCells(64));
 
@@ -111,6 +125,10 @@ public void OnPluginStart() {
         }
     }
 
+    g_cvRTVEnable = CreateConVar("umi_rtv_enable", "1", "Player RTV (!rtv and !unrtv). 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
+    g_cvNominateEnable = CreateConVar("umi_nominate_enable", "1", "Player nominations (!nominate and !nomlist). 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
+    g_cvRTVEnable.AddChangeHook(OnRTVEnableChanged);
+    g_cvNominateEnable.AddChangeHook(OnNominateEnableChanged);
     g_cvRTVRatio = CreateConVar("umi_rtv_ratio", "0.5", "RTV ratio required to pass (0.5 = 50%% of real players). Recommended: 0.50-0.66.", _, true, 0.05, true, 1.0);
     g_cvVoteTime = CreateConVar("umi_vote_start_time", "3.0", "Auto-vote trigger time in minutes before map end. 0 disables the time-based trigger.", _, true, 0.0, true, 60.0);
     g_cvActionRTV = CreateConVar("umi_action_rtv", "1", "Map change behavior after RTV vote win. 0 = instant change, 1 = change at round end.", _, true, 0.0, true, 1.0);
@@ -123,6 +141,8 @@ public void OnPluginStart() {
     g_cvRTVDelay = CreateConVar("umi_rtv_delay", "2.0", "Minutes after map start before players can use !rtv.", _, true, 0.0, true, 60.0);
     g_cvRTVCooldown = CreateConVar("umi_rtv_cooldown", "0", "Minutes before !rtv can be used again after a vote ends in Extend Map or is canceled by an admin. 0 = no wait.", _, true, 0.0, true, 60.0);
     g_cvVoteDuration = CreateConVar("umi_vote_duration", "20", "Seconds each vote phase stays open. Tie-breaks use umi_tiebreak_time.", _, true, 5.0, true, 60.0);
+    g_cvVoteWarning = CreateConVar("umi_vote_warning", "0", "Seconds of countdown before a vote starts, for example 10. 0 = no countdown.", _, true, 0.0, true, 60.0);
+    g_cvWarningDisplay = CreateConVar("umi_vote_warning_display", "center", "Where the countdown is shown, one or more separated by spaces: chat (one message at the start), center, hint, hud (updated every second). none = no text, only the sounds.");
     g_cvTieBreakEnable = CreateConVar("umi_tiebreak_enable", "1", "Tie-break support for first-place ties. 0 = disabled (random fallback), 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvTieBreakTime = CreateConVar("umi_tiebreak_time", "15", "Tie-break vote duration in seconds.", _, true, 5.0, true, 60.0);
     g_cvTieBreakMaxRounds = CreateConVar("umi_tiebreak_max_rounds", "1", "Maximum tie-break rounds before forced random fallback. 0 = no tie-break rounds.", _, true, 0.0, true, 5.0);
@@ -131,9 +151,16 @@ public void OnPluginStart() {
     g_cvDebug = CreateConVar("umi_debug", "0", "Verbose debug logs in server console/logs. 0 = disabled, 1 = enabled.", _, true, 0.0, true, 1.0);
     g_cvStrictMapValidation = CreateConVar("umi_strict_map_validation", "1", "Strict map validation for mapcycle and nominations. 1 = strict (ignore maps that fail IsMapValid), 0 = soft (allow them).", _, true, 0.0, true, 1.0);
     g_cvEmptySkipVote = CreateConVar("umi_empty_skip_vote", "1", "Skip the time-based vote while no human players are in game. 1 = skip (the game resets the map clock when players join), 0 = vote anyway and change to a random map.", _, true, 0.0, true, 1.0);
-    g_cvSortMaps = CreateConVar("umi_sort_maps", "0", "Map order in the nomination and admin menus. 0 = mapcycle file order, 1 = alphabetical by displayed name.", _, true, 0.0, true, 1.0);
+    g_cvSortMaps = CreateConVar("umi_sort_maps", "1", "Map order in the nomination and admin menus. 0 = mapcycle file order, 1 = alphabetical by displayed name.", _, true, 0.0, true, 1.0);
+    g_cvSoundSet = CreateConVar("umi_sound_set", "", "Sound set from configs/umi_sounds.cfg: tf2, metrocop, overwatch or your own. Adds a voice to the countdown, so it needs umi_vote_warning above 0. Leave empty for none.");
     g_cvSoundStart = CreateConVar("umi_sound_start", SOUND_START_DEFAULT, "Sound path played when votes start (phase 1, phase 2, or fallback tie-break).");
     g_cvSoundWin = CreateConVar("umi_sound_win", SOUND_WIN_DEFAULT, "Sound path played when a map winner is decided.");
+
+    g_cvSoundStart.AddChangeHook(OnSoundSettingChanged);
+    g_cvSoundWin.AddChangeHook(OnSoundSettingChanged);
+    g_cvTieBreakSound.AddChangeHook(OnSoundSettingChanged);
+    g_cvSoundSet.AddChangeHook(OnSoundSettingChanged);
+    g_cvVoteWarning.AddChangeHook(OnSoundSettingChanged);
 
     AutoExecConfig(true, "umbrella_multimod_interface");
 
@@ -143,15 +170,38 @@ public void OnPluginStart() {
     }
 }
 
+// Votes and nominations made before turning a feature off must not count later.
+public void OnRTVEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue) {
+    if (!convar.BoolValue) {
+        ResetRTVState();
+    }
+}
+
+public void OnNominateEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue) {
+    if (!convar.BoolValue) {
+        g_smPlayerNoms.Clear();
+    }
+}
+
+// Covers changes during the map and in the cfg files run by "exec", which come
+// after OnConfigsExecuted().
+public void OnSoundSettingChanged(ConVar convar, const char[] oldValue, const char[] newValue) {
+    if (g_bSoundsReady) {
+        PrepareSounds();
+    }
+}
+
 public void OnConfigsExecuted() {
     // Parsed here and not in OnMapStart: on the first map after a server start
     // the ConVars still have their defaults there.
     ReloadMapcycle();
     PushCurrentMapToHistory();
+    ExecuteMapConfigs();
 
     MigrateLegacySoundDefaults();
     RepairGeneratedSoundConfig();
     PrepareSounds();
+    g_bSoundsReady = true;
 }
 
 void MigrateLegacySoundDefaults() {
@@ -296,9 +346,7 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
             ShowAdminSetNextGroupMenu(param);
         } else if (StrEqual(name, "umi_cancel")) {
             if (g_bVoteActive) {
-                if (IsVoteInProgress()) {
-                    CancelVote();
-                }
+                CancelVoteMenu();
                 ResetVoteFlowState();
                 g_fRTVCooldownStart = GetGameTime();
                 for (int i = 1; i <= MaxClients; i++) {
@@ -318,8 +366,8 @@ public void AdminMenu_UMI_Items(TopMenu topmenu, TopMenuAction action, TopMenuOb
             }
         } else if (StrEqual(name, "umi_abort")) {
             if (g_bChangeOnRoundEnd || !StrEqual(g_sNextMap, "")) {
-                if (g_bVoteActive && IsVoteInProgress()) {
-                    CancelVote();
+                if (g_bVoteActive) {
+                    CancelVoteMenu();
                 }
                 ResetVoteFlowState();
                 CancelScheduledMapJump();
@@ -351,7 +399,7 @@ bool ForceVote(char[] error, int maxlen) {
         DropNextMap();
     }
 
-    if (!StartPhase1(3)) {
+    if (!StartVote(3)) {
         strcopy(error, maxlen, "No_Groups_Loaded");
         return false;
     }
@@ -400,66 +448,139 @@ void ExtendCurrentMap() {
 }
 
 void PrepareSounds() {
-    char sS[PLATFORM_MAX_PATH], sW[PLATFORM_MAX_PATH], sT[PLATFORM_MAX_PATH], fP[PLATFORM_MAX_PATH];
-    g_cvSoundStart.GetString(sS, sizeof(sS));
-    g_cvSoundWin.GetString(sW, sizeof(sW));
-    g_cvTieBreakSound.GetString(sT, sizeof(sT));
+    LoadSoundSet();
 
-    if (sS[0] != '\0') {
-        PrecacheSound(sS, true);
-        Format(fP, sizeof(fP), "sound/%s", sS);
-        if (FileExists(fP)) {
-            AddFileToDownloadsTable(fP);
-        }
+    char sound[PLATFORM_MAX_PATH];
+    GetEventSound("start", g_cvSoundStart, sound, sizeof(sound));
+    PrepareSound(sound);
+    GetEventSound("win", g_cvSoundWin, sound, sizeof(sound));
+    PrepareSound(sound);
+    GetEventSound("tiebreak", g_cvTieBreakSound, sound, sizeof(sound));
+    PrepareSound(sound);
+
+    int seconds = g_cvVoteWarning.IntValue;
+    if (seconds > 0 && g_smSetSounds.GetString("warning", sound, sizeof(sound))) {
+        PrepareSound(sound);
     }
-
-    if (sW[0] != '\0') {
-        PrecacheSound(sW, true);
-        Format(fP, sizeof(fP), "sound/%s", sW);
-        if (FileExists(fP)) {
-            AddFileToDownloadsTable(fP);
-        }
-    }
-
-    if (sT[0] != '\0') {
-        PrecacheSound(sT, true);
-        Format(fP, sizeof(fP), "sound/%s", sT);
-        if (FileExists(fP)) {
-            AddFileToDownloadsTable(fP);
+    for (int i = 1; i <= seconds; i++) {
+        if (GetCountdownSound(i, sound, sizeof(sound))) {
+            PrepareSound(sound);
         }
     }
 }
 
-void PlayVoteSound(int type) {
-    char s[PLATFORM_MAX_PATH];
-    if (type == 1) {
-        g_cvSoundStart.GetString(s, sizeof(s));
-    } else {
-        g_cvSoundWin.GetString(s, sizeof(s));
+void LoadSoundSet() {
+    g_smSetSounds.Clear();
+
+    char set[64], path[PLATFORM_MAX_PATH];
+    g_cvSoundSet.GetString(set, sizeof(set));
+    TrimString(set);
+    if (set[0] == '\0') {
+        return;
     }
 
-    if (s[0] != '\0') {
-        for (int i = 1; i <= MaxClients; i++) {
-            if (IsClientInGame(i) && !IsFakeClient(i)) {
-                EmitSoundToClient(i, s);
-            }
+    BuildPath(Path_SM, path, sizeof(path), "configs/umi_sounds.cfg");
+    KeyValues kv = new KeyValues("umi_sounds");
+    if (!kv.ImportFromFile(path)) {
+        LogError("UMI: Could not load sound sets file: %s", path);
+        delete kv;
+        return;
+    }
+
+    if (!kv.JumpToKey(set)) {
+        LogError("UMI: Sound set '%s' (umi_sound_set) is not in configs/umi_sounds.cfg.", set);
+        delete kv;
+        return;
+    }
+
+    LoadSetSound(kv, set, "warning");
+    LoadSetSound(kv, set, "start");
+    LoadSetSound(kv, set, "win");
+    LoadSetSound(kv, set, "tiebreak");
+    if (kv.JumpToKey("countdown")) {
+        char key[8];
+        for (int i = 1; i <= 60; i++) {
+            IntToString(i, key, sizeof(key));
+            LoadSetSound(kv, set, key);
         }
+    }
+    delete kv;
+}
+
+void LoadSetSound(KeyValues kv, const char[] set, const char[] key) {
+    char sound[PLATFORM_MAX_PATH], path[PLATFORM_MAX_PATH];
+    kv.GetString(key, sound, sizeof(sound), "");
+    if (sound[0] == '\0') {
+        return;
+    }
+
+    Format(path, sizeof(path), "sound/%s", sound);
+    if (!FileExists(path, true)) {
+        LogError("UMI: Sound '%s' (\"%s\" in sound set '%s') was not found.", path, key, set);
+        return;
+    }
+    g_smSetSounds.SetString(key, sound);
+}
+
+// The sound set wins over the ConVar.
+void GetEventSound(const char[] key, ConVar fallback, char[] sound, int maxlen) {
+    if (!g_smSetSounds.GetString(key, sound, maxlen)) {
+        fallback.GetString(sound, maxlen);
     }
 }
 
-void PlayTieBreakSound() {
-    char s[PLATFORM_MAX_PATH];
-    g_cvTieBreakSound.GetString(s, sizeof(s));
-    if (s[0] == '\0') {
-        PlayVoteSound(1);
+// Returns false when this second of the countdown has no sound.
+bool GetCountdownSound(int seconds, char[] sound, int maxlen) {
+    char key[8];
+    IntToString(seconds, key, sizeof(key));
+    return g_smSetSounds.GetString(key, sound, maxlen);
+}
+
+void PrepareSound(const char[] sound) {
+    if (sound[0] == '\0') {
+        return;
+    }
+
+    PrecacheSound(sound, true);
+    char path[PLATFORM_MAX_PATH];
+    Format(path, sizeof(path), "sound/%s", sound);
+    // Only loose files: the ones inside the game's own packages are not found
+    // here, and players already have them.
+    if (FileExists(path)) {
+        AddFileToDownloadsTable(path);
+    }
+}
+
+void PlaySoundToPlayers(const char[] sound) {
+    if (sound[0] == '\0') {
         return;
     }
 
     for (int i = 1; i <= MaxClients; i++) {
         if (IsClientInGame(i) && !IsFakeClient(i)) {
-            EmitSoundToClient(i, s);
+            EmitSoundToClient(i, sound);
         }
     }
+}
+
+void PlayVoteSound(int type) {
+    char sound[PLATFORM_MAX_PATH];
+    if (type == 1) {
+        GetEventSound("start", g_cvSoundStart, sound, sizeof(sound));
+    } else {
+        GetEventSound("win", g_cvSoundWin, sound, sizeof(sound));
+    }
+    PlaySoundToPlayers(sound);
+}
+
+void PlayTieBreakSound() {
+    char sound[PLATFORM_MAX_PATH];
+    GetEventSound("tiebreak", g_cvTieBreakSound, sound, sizeof(sound));
+    if (sound[0] == '\0') {
+        PlayVoteSound(1);
+        return;
+    }
+    PlaySoundToPlayers(sound);
 }
 
 void DebugLog(const char[] fmt, any ...) {
@@ -493,6 +614,7 @@ void ClearPreviousNextMap() {
 }
 
 void RestorePreviousNextMap() {
+    g_sNextGroup[0] = '\0';
     if (!g_bHasPrevNextMap) {
         return;
     }
@@ -512,6 +634,7 @@ public void OnMapStart() {
     g_bVoteActive = false;
     g_bChangeOnRoundEnd = false;
     g_bMapChangeScheduled = false;
+    g_hWarningTimer = null;
     g_hPhase2Timer = null;
     g_hMapJumpTimer = null;
     g_bPhase1TieBreakActive = false;
@@ -537,6 +660,8 @@ public void OnMapStart() {
 }
 
 public void OnMapEnd() {
+    g_bSoundsReady = false;
+    CancelVoteWarning();
     CancelPhase2Transition();
     CancelScheduledMapJump();
 }
@@ -560,6 +685,8 @@ void ClearCache() {
     g_smMapWorkshopMap.Clear();
     g_smGroupMinPlayers.Clear();
     g_smGroupMaxPlayers.Clear();
+    g_smGroupExec.Clear();
+    g_smMapExec.Clear();
     g_smPlayerNoms.Clear();
 }
 
@@ -726,6 +853,8 @@ void ParseCycle() {
             // sections, so these plain keys never collide with them.
             int minPlayers = kv.GetNum("min_players", 0);
             int maxPlayers = kv.GetNum("max_players", 0);
+            char groupExec[PLATFORM_MAX_PATH];
+            kv.GetString("exec", groupExec, sizeof(groupExec), "");
 
             ArrayList al = new ArrayList(ByteCountToCells(64));
             int invalidCount = 0;
@@ -768,6 +897,14 @@ void ParseCycle() {
 
                     al.PushString(m);
                     g_smMapToGroup.SetString(m, g);
+
+                    char mapExec[PLATFORM_MAX_PATH];
+                    kv.GetString("exec", mapExec, sizeof(mapExec), "");
+                    if (mapExec[0] != '\0') {
+                        char execKey[130];
+                        Format(execKey, sizeof(execKey), "%s/%s", g, m);
+                        g_smMapExec.SetString(execKey, mapExec);
+                    }
                     if (!StrEqual(display, m, false)) {
                         g_smMapDisplay.SetString(m, display);
                     }
@@ -783,6 +920,10 @@ void ParseCycle() {
             }
 
             if (al.Length > 0) {
+                if (groupExec[0] != '\0') {
+                    g_smGroupExec.SetString(g, groupExec);
+                }
+
                 ArrayList existing;
                 if (g_smGroupMaps.GetValue(g, existing) && existing != null) {
                     // Duplicate section name: merge into the existing list, since
@@ -817,6 +958,76 @@ void ParseCycle() {
 
     DebugLog("ParseCycle complete: %d groups, %d maps.", loadedGroups, loadedMaps);
     delete kv;
+}
+
+// Runs the cfg files set with "exec" for the current map: the category's first,
+// then the map's own, so the map can override it.
+void ExecuteMapConfigs() {
+    char currentMap[PLATFORM_MAX_PATH], name[64], workshopId[32];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+    if (!GetMapDisplayName(currentMap, name, sizeof(name)) || name[0] == '\0') {
+        strcopy(name, sizeof(name), currentMap);
+    }
+    ExtractWorkshopId(currentMap, workshopId, sizeof(workshopId));
+
+    // A map can be in several categories: the one that won the vote decides,
+    // otherwise the first one that lists it.
+    char group[64], entry[64];
+    for (int g = 0; g < g_alGroupNames.Length; g++) {
+        char candidate[64];
+        g_alGroupNames.GetString(g, candidate, sizeof(candidate));
+        bool voted = StrEqual(candidate, g_sNextGroup);
+        if (group[0] != '\0' && !voted) {
+            continue;
+        }
+
+        ArrayList maps;
+        if (!g_smGroupMaps.GetValue(candidate, maps) || maps == null) {
+            continue;
+        }
+
+        for (int i = 0; i < maps.Length; i++) {
+            char map[64], entryId[32], entryMap[64];
+            maps.GetString(i, map, sizeof(map));
+            bool workshop = GetWorkshopInfoForEntry(map, entryId, sizeof(entryId), entryMap, sizeof(entryMap));
+            if (StrEqual(map, name, false) || (workshop && (StrEqual(entryId, workshopId) || StrEqual(entryMap, name, false)))) {
+                strcopy(group, sizeof(group), candidate);
+                strcopy(entry, sizeof(entry), map);
+                break;
+            }
+        }
+    }
+    g_sNextGroup[0] = '\0';
+
+    if (group[0] == '\0') {
+        return;
+    }
+
+    char cfg[PLATFORM_MAX_PATH], execKey[130];
+    if (g_smGroupExec.GetString(group, cfg, sizeof(cfg))) {
+        ExecuteConfig(cfg);
+    }
+    Format(execKey, sizeof(execKey), "%s/%s", group, entry);
+    if (g_smMapExec.GetString(execKey, cfg, sizeof(cfg))) {
+        ExecuteConfig(cfg);
+    }
+}
+
+void ExecuteConfig(const char[] file) {
+    char cfg[PLATFORM_MAX_PATH], path[PLATFORM_MAX_PATH];
+    strcopy(cfg, sizeof(cfg), file);
+    if (StrContains(cfg, ".cfg", false) == -1) {
+        StrCat(cfg, sizeof(cfg), ".cfg");
+    }
+
+    Format(path, sizeof(path), "cfg/%s", cfg);
+    if (StrContains(cfg, "\"") != -1 || !FileExists(path)) {
+        LogError("UMI: Config '%s' set in umi_mapcycle.txt was not found.", path);
+        return;
+    }
+
+    DebugLog("Executing config '%s'.", cfg);
+    ServerCommand("exec \"%s\"", cfg);
 }
 
 // Returns 0 when the group fits the current player count, otherwise the
@@ -924,6 +1135,20 @@ void ResetRTVState() {
     }
 }
 
+// During the countdown a vote on screen belongs to another plugin.
+void CancelVoteMenu() {
+    if (g_hWarningTimer == null && IsVoteInProgress()) {
+        CancelVote();
+    }
+}
+
+void CancelVoteWarning() {
+    if (g_hWarningTimer != null) {
+        delete g_hWarningTimer;
+        g_hWarningTimer = null;
+    }
+}
+
 void CancelPhase2Transition() {
     if (g_hPhase2Timer != null) {
         delete g_hPhase2Timer;
@@ -947,6 +1172,7 @@ void ResetVoteFlowState() {
     g_iPhase1TieBreakRounds = 0;
     g_iPhase2TieBreakRounds = 0;
     strcopy(g_sWinningGroup, sizeof(g_sWinningGroup), "");
+    CancelVoteWarning();
     CancelPhase2Transition();
     ResetRTVState();
 }
@@ -1172,6 +1398,112 @@ void ScheduleMapJump(float delay) {
 }
 
 // --- FASE 1: CATEGORIA ---
+// Runs the countdown, when there is one, and then phase 1.
+bool StartVote(int trigger) {
+    int seconds = g_cvVoteWarning.IntValue;
+    if (seconds <= 0 || g_alGroupNames.Length == 0) {
+        return StartPhase1(trigger);
+    }
+
+    // Another plugin's vote is not a problem here: the countdown waits for it.
+    if (g_bVoteActive) {
+        return false;
+    }
+
+    g_bVoteActive = true;
+    g_iTriggerType = trigger;
+    g_iWarningLeft = seconds;
+
+    if (IsWarningShownIn("chat")) {
+        for (int i = 1; i <= MaxClients; i++) {
+            if (IsClientInGame(i) && !IsFakeClient(i)) {
+                CPrintToChat(i, "%s%T", CHAT_PREFIX, "Vote_Warning", i, seconds);
+            }
+        }
+    }
+
+    char sound[PLATFORM_MAX_PATH];
+    if (g_smSetSounds.GetString("warning", sound, sizeof(sound))) {
+        PlaySoundToPlayers(sound);
+    }
+
+    ShowVoteCountdown();
+    g_hWarningTimer = CreateTimer(1.0, Timer_VoteWarning, _, TIMER_REPEAT);
+    return true;
+}
+
+bool IsWarningShownIn(const char[] place) {
+    char display[64];
+    g_cvWarningDisplay.GetString(display, sizeof(display));
+    return StrContains(display, place, false) != -1;
+}
+
+void ShowVoteCountdown() {
+    bool hint = IsWarningShownIn("hint");
+    bool hud = IsWarningShownIn("hud");
+    bool center = IsWarningShownIn("center");
+    if (hud && g_hHudSync == null) {
+        hud = false;
+        center = true;
+    }
+
+    for (int i = 1; i <= MaxClients; i++) {
+        if (!IsClientInGame(i) || IsFakeClient(i)) {
+            continue;
+        }
+
+        char text[128];
+        Format(text, sizeof(text), "%T", "Vote_Countdown", i, g_iWarningLeft);
+        if (center) {
+            PrintCenterText(i, "%s", text);
+        }
+        if (hint) {
+            PrintHintText(i, "%s", text);
+        }
+        if (hud) {
+            // Upper middle, a bit longer than a second so it does not blink.
+            SetHudTextParams(-1.0, 0.2, 1.2, 255, 200, 0, 255, 0, 0.0, 0.0, 0.1);
+            ShowSyncHudText(i, g_hHudSync, "%s", text);
+        }
+    }
+
+    char sound[PLATFORM_MAX_PATH];
+    if (GetCountdownSound(g_iWarningLeft, sound, sizeof(sound))) {
+        PlaySoundToPlayers(sound);
+    }
+}
+
+public Action Timer_VoteWarning(Handle timer) {
+    // Everybody left: same rule as the time-based vote on an empty server.
+    if (g_iTriggerType != 3 && g_cvEmptySkipVote.BoolValue && !HasHumanPlayers()) {
+        g_hWarningTimer = null;
+        ResetVoteFlowState();
+        g_bAutoVoteFired = false;
+        return Plugin_Stop;
+    }
+
+    if (g_iWarningLeft > 0) {
+        g_iWarningLeft--;
+    }
+    if (g_iWarningLeft > 0) {
+        ShowVoteCountdown();
+        return Plugin_Continue;
+    }
+
+    // Another plugin's vote is on screen: wait for it instead of failing.
+    if (IsVoteInProgress()) {
+        return Plugin_Continue;
+    }
+
+    g_hWarningTimer = null;
+    g_bVoteActive = false;
+    if (!StartPhase1(g_iTriggerType)) {
+        ResetVoteFlowState();
+        g_bAutoVoteFired = false;
+    }
+    return Plugin_Stop;
+}
+
 bool StartPhase1(int trigger) {
     if (g_bVoteActive || IsVoteInProgress()) {
         return false;
@@ -1439,6 +1771,7 @@ public int H_Phase2(Menu menu, MenuAction action, int p1, int p2) {
 void ProcessPhase2Win(const char[] win) {
     CapturePreviousNextMap();
     SetNextMapSelection(win);
+    strcopy(g_sNextGroup, sizeof(g_sNextGroup), g_sWinningGroup);
 
     if (g_bNextMapIsWorkshop) {
         DebugLog("Phase2 winner is workshop entry '%s' (id=%s, fallback='%s').", g_sNextMap, g_sNextWorkshopId, g_sNextMapTarget);
@@ -1629,14 +1962,19 @@ void CheckRTVThreshold() {
         return;
     }
 
-    if (!StartPhase1(1)) {
-        LogError("UMI: RTV threshold reached but phase 1 could not start.");
+    if (!StartVote(1)) {
+        LogError("UMI: RTV threshold reached but the vote could not start.");
         ResetRTVState();
     }
 }
 
 public Action Cmd_RTV(int client, int args) {
     if (!IsValidHumanClient(client)) {
+        return Plugin_Handled;
+    }
+
+    if (!g_cvRTVEnable.BoolValue) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Disabled", client);
         return Plugin_Handled;
     }
 
@@ -1682,6 +2020,11 @@ public Action Cmd_UnRTV(int client, int args) {
         return Plugin_Handled;
     }
 
+    if (!g_cvRTVEnable.BoolValue) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Disabled", client);
+        return Plugin_Handled;
+    }
+
     if (g_bVoteActive) {
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Denied_VoteActive", client);
         return Plugin_Handled;
@@ -1708,6 +2051,11 @@ public Action Cmd_UnRTV(int client, int args) {
 
 public Action Cmd_NomList(int client, int args) {
     if (!IsValidHumanClient(client)) {
+        return Plugin_Handled;
+    }
+
+    if (!g_cvNominateEnable.BoolValue) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Disabled", client);
         return Plugin_Handled;
     }
 
@@ -1753,6 +2101,11 @@ public Action Cmd_Nominate(int client, int args) {
 // Opens the category menu, or nominates by full or partial map name.
 void StartNominate(int client, char query[64]) {
     if (!IsValidHumanClient(client)) {
+        return;
+    }
+
+    if (!g_cvNominateEnable.BoolValue) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Disabled", client);
         return;
     }
 
@@ -1984,6 +2337,12 @@ public int H_NomMap(Menu m, MenuAction a, int p1, int p2) {
 }
 
 void NominateMap(int client, const char[] map) {
+    // Also checked here: the menu can still be open when it is turned off.
+    if (!g_cvNominateEnable.BoolValue) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "Nominate_Disabled", client);
+        return;
+    }
+
     char steam[32], mapDisplay[64], workshopId[32], workshopMap[64];
     GetMapEntryDisplayName(map, mapDisplay, sizeof(mapDisplay));
 
@@ -2053,7 +2412,11 @@ public Action Timer_CheckTime(Handle t) {
         return Plugin_Continue;
     }
 
+    // The countdown comes on top, so the vote still opens at the chosen time.
     float voteWindow = g_cvVoteTime.FloatValue * 60.0;
+    if (voteWindow > 0.0) {
+        voteWindow += g_cvVoteWarning.FloatValue;
+    }
 
     // Players can join after the limit ran out on an empty server. The game
     // normally restarts the clock then, so only vote if it stays expired.
@@ -2072,7 +2435,7 @@ public Action Timer_CheckTime(Handle t) {
             return Plugin_Continue;
         }
         if (StrEqual(g_sNextMap, "")) {
-            if (StartPhase1(2)) {
+            if (StartVote(2)) {
                 g_bAutoVoteFired = true;
             } else {
                 DebugLog("Auto-vote trigger skipped because phase 1 could not start.");
@@ -2197,6 +2560,7 @@ void ShowAdminSetNextMapMenu(int client, const char[] group) {
         m.AddItem(map, mapDisplay);
     }
     delete al;
+    strcopy(g_sAdminSelectedGroup[client], sizeof(g_sAdminSelectedGroup[]), group);
     m.ExitButton = true;
     m.Display(client, MENU_TIME_FOREVER);
 }
@@ -2242,15 +2606,14 @@ public int H_AdminSetNextTiming(Menu m, MenuAction a, int p1, int p2) {
         strcopy(mapEntry, sizeof(mapEntry), g_sAdminSelectedMap[p1]);
 
         if (g_bVoteActive) {
-            if (IsVoteInProgress()) {
-                CancelVote();
-            }
+            CancelVoteMenu();
             ResetVoteFlowState();
         }
 
         CancelScheduledMapJump();
         CapturePreviousNextMap();
         SetNextMapSelection(mapEntry);
+        strcopy(g_sNextGroup, sizeof(g_sNextGroup), g_sAdminSelectedGroup[p1]);
         if (g_bNextMapIsWorkshop) {
             DebugLog("Admin selected workshop next map '%s' (id=%s, fallback='%s').", g_sNextMap, g_sNextWorkshopId, g_sNextMapTarget);
             SyncWorkshopNextMap();
