@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.4.0"
+#define PLUGIN_VERSION "1.4.1"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -119,7 +119,7 @@ public void OnPluginStart() {
     if (g_GameEngine == Engine_TF2) {
         HookEventEx("teamplay_round_win", Event_RoundEnd, EventHookMode_PostNoCopy);
     } else {
-        HookEventEx("round_end", Event_RoundEnd, EventHookMode_PostNoCopy);
+        HookEventEx("round_end", Event_RoundEnd);
         if (g_GameEngine == Engine_CSGO) {
             HookEventEx("cs_win_panel_match", Event_RoundEnd, EventHookMode_PostNoCopy);
         }
@@ -1952,13 +1952,18 @@ void CheckRTVThreshold() {
     }
 
     if (!StrEqual(g_sNextMap, "")) {
+        bool changeNow = g_cvActionRTV.IntValue == 0;
         for (int i = 1; i <= MaxClients; i++) {
             if (IsClientInGame(i) && !IsFakeClient(i)) {
-                CPrintToChat(i, "%s%T", CHAT_PREFIX, "RTV_Skip_Won", i, g_sNextMap);
+                CPrintToChat(i, "%s%T", CHAT_PREFIX, changeNow ? "RTV_Skip_Won" : "Vote_Won_RoundEnd", i, g_sNextMap);
             }
         }
         ResetRTVState();
-        ScheduleMapJump(3.0);
+        if (changeNow) {
+            ScheduleMapJump(3.0);
+        } else {
+            g_bChangeOnRoundEnd = true;
+        }
         return;
     }
 
@@ -2445,7 +2450,13 @@ public Action Timer_CheckTime(Handle t) {
     }
 
     if (tl <= 0 && !StrEqual(g_sNextMap, "")) {
-        ScheduleMapJump(1.0);
+        // The limit usually runs out in the middle of a round, so let it end.
+        // With nobody playing there may be no round end to wait for.
+        if (HasPlayersInTeams()) {
+            g_bChangeOnRoundEnd = true;
+        } else {
+            ScheduleMapJump(1.0);
+        }
     }
     return Plugin_Continue;
 }
@@ -2490,10 +2501,24 @@ public Action Timer_Jump(Handle t) {
 }
 
 public Action Event_RoundEnd(Event e, const char[] n, bool d) {
-    if (g_bChangeOnRoundEnd) {
+    if (g_bChangeOnRoundEnd && !IsGameCommencing(e, n)) {
         ScheduleMapJump(2.0);
     }
     return Plugin_Continue;
+}
+
+// Counter-Strike also fires round_end when the match restarts because both
+// teams have players again. No round was played, so it does not count.
+bool IsGameCommencing(Event event, const char[] name) {
+    if (!StrEqual(name, "round_end")) {
+        return false;
+    }
+
+    switch (GetEngineVersion()) {
+        case Engine_CSS: return event.GetInt("reason") == 15;
+        case Engine_CSGO: return event.GetInt("reason") == 16;
+    }
+    return false;
 }
 
 int GetRealCount() {
