@@ -1,7 +1,7 @@
 # Umbrella Multimod Interface (UMI)
 
 ![SourceMod](https://img.shields.io/badge/SourceMod-1.12%2B-orange)
-![Version](https://img.shields.io/badge/version-1.4.1-blue)
+![Version](https://img.shields.io/badge/version-1.4.2-blue)
 ![License](https://img.shields.io/badge/license-GPLv3-green)
 
 A two-phase map voting system for SourceMod servers that run several mods or map
@@ -48,7 +48,7 @@ and Workshop-aware mapcycle entries. All chat and menu text is translated.
 - **Player limits per category**: hide a category from the vote below or above
   a number of players
 - **RTV** with configurable ratio and startup delay; once a next map is already
-  decided, RTV skips to it when `umi_action_rtv` is `0`, or at round end with `1`
+  decided, RTV turns into a "skip to it now" vote instead
 - **Tie-break runoffs** for first-place ties in both phases, with a random
   fallback when the runoff limit is reached
 - **Optional countdown before the vote**, with configurable length and sounds
@@ -83,7 +83,7 @@ The two default vote sounds ship with the plugin under
 |---|---|---|
 | `!nominate` | everyone | Pick a map for the next phase 2 vote |
 | `!nominate <name>` | everyone | Nominate by full or partial name; several matches open a menu with them |
-| `!rtv` | everyone | Rock the vote, or change to the decided next map |
+| `!rtv` | everyone | Rock the vote, or skip to the decided next map now |
 | `!unrtv` | everyone | Withdraw your RTV |
 | `!nomlist` | everyone | List the nominated maps and who nominated them |
 

@@ -8,7 +8,7 @@
 #define REQUIRE_PLUGIN
 
 #define PLUGIN_NAME "Umbrella Multimod Interface (UMI)"
-#define PLUGIN_VERSION "1.4.1"
+#define PLUGIN_VERSION "1.4.2"
 #define CHAT_PREFIX "{lightblue}[UMI] {default}"
 #define MIN_MAP_CHANGE_DELAY 3.0
 #define SOUND_START_DEFAULT "admin_plugin/actions/startyourvoting.mp3"
@@ -1952,18 +1952,14 @@ void CheckRTVThreshold() {
     }
 
     if (!StrEqual(g_sNextMap, "")) {
-        bool changeNow = g_cvActionRTV.IntValue == 0;
+        // Players voted to skip the wait, so this never waits for the round end.
         for (int i = 1; i <= MaxClients; i++) {
             if (IsClientInGame(i) && !IsFakeClient(i)) {
-                CPrintToChat(i, "%s%T", CHAT_PREFIX, changeNow ? "RTV_Skip_Won" : "Vote_Won_RoundEnd", i, g_sNextMap);
+                CPrintToChat(i, "%s%T", CHAT_PREFIX, "RTV_Skip_Won", i, g_sNextMap);
             }
         }
         ResetRTVState();
-        if (changeNow) {
-            ScheduleMapJump(3.0);
-        } else {
-            g_bChangeOnRoundEnd = true;
-        }
+        ScheduleMapJump(3.0);
         return;
     }
 
@@ -1985,6 +1981,12 @@ public Action Cmd_RTV(int client, int args) {
 
     if (g_bVoteActive) {
         CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Denied_VoteActive", client);
+        return Plugin_Handled;
+    }
+
+    // The change is seconds away: do not start counting votes again.
+    if (g_bMapChangeScheduled) {
+        CPrintToChat(client, "%s%T", CHAT_PREFIX, "RTV_Skip_Won", client, g_sNextMap);
         return Plugin_Handled;
     }
 
